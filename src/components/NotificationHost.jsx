@@ -1,5 +1,6 @@
 import toast, { Toaster, ToastBar } from 'react-hot-toast'
 import AppIcon from './AppIcon.jsx'
+import { toastIconThemes } from '../utils/constants.js'
 import '../style/notification.css'
 
 /** 每个 WebView 共享一个通知宿主，独立于懒加载页面和连接状态。 */
@@ -10,7 +11,9 @@ const NotificationHost = () => (
     toastOptions={{
       duration: 4000,
       style: { maxWidth: 'min(520px, calc(100vw - 32px))' },
-      error: { duration: 6000 }
+      success: { iconTheme: toastIconThemes.success },
+      error: { duration: 6000, iconTheme: toastIconThemes.error },
+      loading: { iconTheme: toastIconThemes.loading }
     }}
   >
     {item => (

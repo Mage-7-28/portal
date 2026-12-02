@@ -10,7 +10,7 @@ import { Terminal } from '@xterm/xterm'
 import { Channel, invoke } from '@tauri-apps/api/core'
 import AppIcon from './AppIcon'
 import TerminalThemeSelect from './TerminalThemeSelect.jsx'
-import { getErrorCode, getErrorDetails, normalizeError, StoreKeys } from '../utils/constants.js'
+import { getErrorCode, getErrorDetails, normalizeError, StoreKeys, THEME_BG_INPUT, THEME_BORDER_COLOR, THEME_PRIMARY_COLOR_FALLBACK, THEME_TEXT_LINK } from '../utils/constants.js'
 import { notification } from '../utils/notificationUtils.js'
 import { store, useStoreValue } from '../utils/storeUtils.js'
 import { normalizeTerminalFontSize } from '../utils/workspacePreferences.js'
@@ -51,8 +51,8 @@ const SEARCH_OPTIONS = {
   regex: false,
   caseSensitive: false,
   decorations: {
-    matchOverviewRuler: '#67c7d1',
-    activeMatchColorOverviewRuler: '#eb9070'
+    matchOverviewRuler: THEME_TEXT_LINK,
+    activeMatchColorOverviewRuler: THEME_PRIMARY_COLOR_FALLBACK
   }
 }
 
@@ -951,9 +951,9 @@ export const TerminalView = ({
             gap: 3,
             width: 'min(360px, calc(100% - 16px))',
             padding: 5,
-            border: '1px solid rgba(103, 199, 209, 0.35)',
+            border: `1px solid ${ THEME_BORDER_COLOR }`,
             borderRadius: 6,
-            background: '#292b2f',
+            background: THEME_BG_INPUT,
             boxShadow: '0 4px 14px rgba(0, 0, 0, 0.3)'
           }}
         >

@@ -6,9 +6,7 @@
   box-sizing: border-box;
   padding: 24px;
   overflow: auto;
-  background:
-    radial-gradient(ellipse at 50% 35%, rgba(235, 144, 112, .075), transparent 48%),
-    linear-gradient(160deg, #242326, #1e1f22 72%);
+  background: var(--portal-geek-surface-2);
 }
 
 .connection-boot-panel {
@@ -21,9 +19,9 @@
   box-sizing: border-box;
   margin: auto;
   padding: 24px 30px 28px;
-  border: 1px solid rgba(219, 176, 155, .16);
+  border: 1px solid var(--portal-geek-line-strong);
   border-radius: 12px;
-  background: linear-gradient(150deg, rgba(67, 58, 56, .52), rgba(35, 35, 38, .97) 48%);
+  background: var(--portal-geek-canvas);
   box-shadow: 0 24px 70px rgba(0, 0, 0, .27), inset 0 1px rgba(255, 255, 255, .035);
   text-align: center;
 }
@@ -33,14 +31,14 @@
   width: 100%;
   align-items: center;
   gap: 8px;
-  color: #e0d5d0;
+  color: var(--portal-geek-text);
   font: 600 10px/1 ui-sans-serif, system-ui, sans-serif;
   letter-spacing: .16em;
   text-align: left;
 }
 
 .connection-boot-brand img { display: block; object-fit: contain; }
-.connection-boot-brand-caption { margin-left: auto; color: #aaa09d; font-size: 11px; font-weight: 400; letter-spacing: .04em; }
+.connection-boot-brand-caption { margin-left: auto; color: var(--portal-geek-text-muted); font-size: 11px; font-weight: 400; letter-spacing: .04em; }
 
 .connection-boot-scene {
   position: relative;
@@ -54,40 +52,40 @@
 .connection-boot-halo {
   position: absolute;
   inset: 4% 6%;
-  background: radial-gradient(ellipse at 54% 50%, rgba(235, 144, 112, .15), rgba(235, 144, 112, .035) 40%, transparent 70%);
+  background: radial-gradient(ellipse at 54% 50%, rgba(56, 113, 225, .15), rgba(56, 113, 225, .035) 40%, transparent 70%);
 }
 
 .connection-boot-art { position: relative; display: block; width: 100%; height: auto; }
-.connection-boot-circuit { fill: #6f5550; stroke: #71524a; stroke-width: 1.5; }
+.connection-boot-circuit { fill: var(--portal-geek-line-strong); stroke: var(--portal-geek-line-strong); stroke-width: 1.5; }
 .connection-boot-circuit path { fill: none; }
 .connection-boot-circuit circle { stroke: none; }
-.connection-boot-socket-shadow { fill: #141416; }
-.connection-boot-socket-body { fill: #353335; stroke: #75625d; stroke-width: 1.5; }
-.connection-boot-socket-detail { stroke: #85736b; stroke-width: 1; opacity: .55; }
-.connection-boot-screw { fill: #171719; stroke: #8b7770; stroke-width: 1; }
-.connection-boot-socket-bezel { fill: #504441; stroke: #a68170; stroke-width: 1.5; }
-.connection-boot-socket-opening { fill: #191819; stroke: #2a2221; stroke-width: 1; }
-.connection-boot-socket-rim { stroke: #c69a83; stroke-width: 1.5; opacity: .7; }
-.connection-boot-socket-light { fill: #80665b; }
+.connection-boot-socket-shadow { fill: var(--portal-geek-canvas); }
+.connection-boot-socket-body { fill: var(--portal-geek-surface-2); stroke: var(--portal-geek-line-strong); stroke-width: 1.5; }
+.connection-boot-socket-detail { stroke: var(--portal-geek-text-dim); stroke-width: 1; opacity: .55; }
+.connection-boot-screw { fill: var(--portal-geek-canvas); stroke: var(--portal-geek-text-dim); stroke-width: 1; }
+.connection-boot-socket-bezel { fill: var(--portal-geek-surface-hover); stroke: var(--portal-geek-primary); stroke-width: 1.5; }
+.connection-boot-socket-opening { fill: var(--portal-geek-canvas); stroke: var(--portal-geek-surface-2); stroke-width: 1; }
+.connection-boot-socket-rim { stroke: var(--portal-geek-link); stroke-width: 1.5; opacity: .7; }
+.connection-boot-socket-light { fill: var(--portal-geek-primary); }
 .connection-boot-plug { transform: translateX(-20px); }
-.connection-boot-cable-shadow { stroke: #171719; stroke-width: 16; stroke-linecap: round; }
-.connection-boot-cable { stroke: #665552; stroke-width: 10; stroke-linecap: round; }
-.connection-boot-cable-highlight { stroke: #b09587; stroke-width: 1.5; stroke-linecap: round; opacity: .6; }
-.connection-boot-plug-collar { fill: #504340; stroke: #8a6c60; stroke-width: 1.5; }
-.connection-boot-plug-body { fill: #55443f; stroke: #b38b76; stroke-width: 1.5; }
-.connection-boot-plug-highlight { stroke: #d1aa90; stroke-width: 1; opacity: .55; }
-.connection-boot-plug-grip { stroke: #302a29; stroke-width: 2.5; stroke-linecap: round; }
-.connection-boot-plug-tip { fill: #9b7560; stroke: #d2ab8e; stroke-width: 1.5; }
-.connection-boot-plug-pins { stroke: #f0c39b; stroke-width: 2; stroke-linecap: round; }
+.connection-boot-cable-shadow { stroke: var(--portal-geek-canvas); stroke-width: 16; stroke-linecap: round; }
+.connection-boot-cable { stroke: var(--portal-geek-line-strong); stroke-width: 10; stroke-linecap: round; }
+.connection-boot-cable-highlight { stroke: var(--portal-geek-text-muted); stroke-width: 1.5; stroke-linecap: round; opacity: .6; }
+.connection-boot-plug-collar { fill: var(--portal-geek-surface-hover); stroke: var(--portal-geek-primary); stroke-width: 1.5; }
+.connection-boot-plug-body { fill: var(--portal-geek-surface-hover); stroke: var(--portal-geek-link); stroke-width: 1.5; }
+.connection-boot-plug-highlight { stroke: var(--portal-geek-link); stroke-width: 1; opacity: .55; }
+.connection-boot-plug-grip { stroke: var(--portal-geek-surface-2); stroke-width: 2.5; stroke-linecap: round; }
+.connection-boot-plug-tip { fill: #2f5eb9; stroke: var(--portal-geek-link); stroke-width: 1.5; }
+.connection-boot-plug-pins { stroke: var(--portal-geek-link); stroke-width: 2; stroke-linecap: round; }
 
 .connection-boot-energy {
   opacity: 0;
-  stroke: #ffc398;
+  stroke: var(--portal-geek-link);
   stroke-width: 2.5;
   stroke-linecap: round;
   stroke-dasharray: 14 86;
   stroke-dashoffset: 100;
-  filter: drop-shadow(0 0 4px rgba(255, 155, 105, .85));
+  filter: drop-shadow(0 0 4px rgba(113, 161, 254, .85));
 }
 
 /* 只有真实连接中才循环插接；等待、失败与空闲保持静止。 */
@@ -101,13 +99,13 @@
 .connection-boot-screen[data-state='error'] .connection-boot-scene { opacity: .72; filter: saturate(.65); }
 .connection-boot-screen[data-state='ready'] .connection-boot-plug { transform: translateX(12px); }
 .connection-boot-screen[data-state='ready'] .connection-boot-energy { opacity: .6; stroke-dasharray: none; }
-.connection-boot-screen[data-state='ready'] .connection-boot-socket-light { fill: #a9d0aa; }
+.connection-boot-screen[data-state='ready'] .connection-boot-socket-light { fill: var(--portal-geek-success); }
 
 .connection-boot-status { width: 100%; min-width: 0; }
 .connection-boot-copy { min-width: 0; }
-.connection-boot-copy h1 { margin: 0 0 8px; color: #ece8e6; font-size: 20px; font-weight: 600; line-height: 1.4; }
-.connection-boot-copy strong { display: block; overflow: hidden; color: #e0ab91; font-size: 13px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
-.connection-boot-copy p { min-height: 20px; margin: 10px 0 20px; color: #b9b0ad; font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
+.connection-boot-copy h1 { margin: 0 0 8px; color: var(--portal-geek-text); font-size: 20px; font-weight: 600; line-height: 1.4; }
+.connection-boot-copy strong { display: block; overflow: hidden; color: var(--portal-geek-link); font-size: 13px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.connection-boot-copy p { min-height: 20px; margin: 10px 0 20px; color: var(--portal-geek-text-muted); font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
 
 .connection-boot-stages {
   display: grid;
@@ -116,9 +114,9 @@
   box-sizing: border-box;
   margin: 0;
   padding: 0;
-  border: 1px solid rgba(204, 175, 161, .12);
+  border: 1px solid var(--portal-geek-line-soft);
   border-radius: 7px;
-  background: rgba(19, 17, 18, .22);
+  background: var(--portal-geek-surface-2);
   list-style: none;
 }
 
@@ -128,18 +126,18 @@
   justify-items: center;
   gap: 5px;
   padding: 11px 4px;
-  color: #c2b8b4;
+  color: var(--portal-geek-text);
   font-size: 12px;
   overflow-wrap: anywhere;
 }
 
-.connection-boot-stage + .connection-boot-stage { border-left: 1px solid rgba(204, 175, 161, .12); }
-.connection-boot-stage-status { color: #aaa09d; font-size: 11px; }
-.connection-boot-stage-indicator { width: 5px; height: 5px; margin-bottom: 1px; border-radius: 50%; background: #898481; }
-.connection-boot-stage.is-ready .connection-boot-stage-indicator { background: #92c6a0; }
-.connection-boot-stage.is-error .connection-boot-stage-indicator { background: #d88f86; }
-.connection-boot-stage.is-waiting .connection-boot-stage-indicator { background: #d6bb86; }
-.connection-boot-stage.is-connecting .connection-boot-stage-indicator { background: #eb9070; }
+.connection-boot-stage + .connection-boot-stage { border-left: 1px solid var(--portal-geek-line-soft); }
+.connection-boot-stage-status { color: var(--portal-geek-text-muted); font-size: 11px; }
+.connection-boot-stage-indicator { width: 5px; height: 5px; margin-bottom: 1px; border-radius: 50%; background: var(--portal-geek-text-dim); }
+.connection-boot-stage.is-ready .connection-boot-stage-indicator { background: var(--portal-geek-success); }
+.connection-boot-stage.is-error .connection-boot-stage-indicator { background: var(--portal-geek-danger); }
+.connection-boot-stage.is-waiting .connection-boot-stage-indicator { background: var(--portal-geek-warning); }
+.connection-boot-stage.is-connecting .connection-boot-stage-indicator { background: var(--portal-geek-primary); }
 
 .connection-boot-retry {
   display: inline-flex;
@@ -149,17 +147,17 @@
   gap: 8px;
   margin-top: 16px;
   padding: 5px 16px;
-  border: 1px solid rgba(235, 144, 112, .45);
+  border: 1px solid var(--portal-geek-primary);
   border-radius: 6px;
-  background: rgba(235, 144, 112, .08);
-  color: #f0dfd7;
+  background: var(--portal-geek-selection-muted);
+  color: var(--portal-geek-text);
   font: inherit;
   font-size: 13px;
   cursor: pointer;
 }
 
-.connection-boot-retry:focus-visible { outline: 2px solid #f1ae8e; outline-offset: 3px; }
-.connection-boot-retry:hover { background: rgba(235, 144, 112, .16); }
+.connection-boot-retry:focus-visible { outline: 2px solid var(--portal-geek-link); outline-offset: 3px; }
+.connection-boot-retry:hover { background: var(--portal-geek-selection); }
 
 @keyframes portal-boot-dock {
   0%, 10%, 100% { transform: translateX(-20px); }
@@ -180,8 +178,8 @@
 }
 
 @keyframes portal-boot-light {
-  0%, 32%, 78%, 100% { fill: #80665b; }
-  48%, 68% { fill: #ffc398; }
+  0%, 32%, 78%, 100% { fill: var(--portal-geek-primary); }
+  48%, 68% { fill: var(--portal-geek-link); }
 }
 
 @keyframes portal-boot-glow {

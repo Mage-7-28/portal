@@ -7,7 +7,7 @@
   overflow: hidden;
   padding: 16px 18px 12px;
   box-sizing: border-box;
-  background: radial-gradient(ellipse at 90% 0, rgba(103, 199, 209, 0.04), transparent 50%);
+  background: var(--portal-geek-canvas);
 }
 
 .connection-header {
@@ -72,9 +72,9 @@
 }
 
 .connection-row.ant-list-item:hover { background: var(--portal-geek-surface-2); border-color: var(--portal-geek-line-strong) !important; }
-.connection-row.ant-list-item.is-selected { border-color: rgba(103, 199, 209, 0.58) !important; background: linear-gradient(90deg, rgba(103, 199, 209, 0.07), transparent 65%), #2b2f32; box-shadow: inset 2px 0 0 var(--portal-geek-teal); }
+.connection-row.ant-list-item.is-selected { border-color: #2e4d89 !important; background: var(--portal-geek-selection); box-shadow: none; }
 .connection-row.ant-list-item.is-connecting { border-color: var(--portal-geek-primary) !important; }
-.connection-row.ant-list-item:focus-visible { outline: 2px solid var(--portal-geek-teal); outline-offset: 1px; }
+.connection-row.ant-list-item:focus-visible { outline: 2px solid var(--portal-geek-link); outline-offset: 1px; }
 .connection-row.ant-list-item[aria-disabled="true"] { cursor: progress; }
 .connection-row .ant-list-item-meta { flex: 1 1 auto; min-width: 0; align-items: center; }
 .connection-row .ant-list-item-meta-avatar { margin-inline-end: 12px; }
@@ -85,8 +85,8 @@
 .connection-row .ant-list-item-action > li { display: flex; align-items: center; padding-inline: 0 0; }
 .connection-row .ant-list-item-action-split { display: none; }
 .connection-row-menu .ant-btn { min-width: 34px; height: 27px; padding-inline: 7px; color: var(--portal-geek-text-muted); background: transparent; border-color: transparent; font-size: 11px; }
-.connection-row-selected { margin-inline-end: 8px; color: var(--portal-geek-teal); background: transparent; border: 0; font-size: 10px; }
-.connection-row-icon { display: block; width: 18px; height: 18px; padding: 8px; border: 1px solid rgba(103, 199, 209, 0.18); border-radius: 6px; background: rgba(103, 199, 209, 0.035); color: var(--portal-geek-primary); box-sizing: content-box; }
+.connection-row-selected { margin-inline-end: 8px; color: var(--portal-geek-link); background: transparent; border: 0; font-size: 10px; }
+.connection-row-icon { display: block; width: 18px; height: 18px; padding: 8px; border: 1px solid var(--portal-geek-line-soft); border-radius: 6px; background: var(--portal-geek-surface-2); color: var(--portal-geek-primary); box-sizing: content-box; }
 .connection-row-name { display: block; overflow: hidden; color: var(--portal-geek-text); font-size: 14px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .connection-row-endpoint { display: block; overflow: hidden; color: var(--portal-geek-text-muted); font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; text-overflow: ellipsis; white-space: nowrap; }
 .connection-row-loading { display: flex; width: 28px; align-items: center; justify-content: center; }
@@ -95,9 +95,8 @@
   position: relative;
   min-height: 100%;
   border-color: var(--portal-geek-line-soft);
-  border-top-color: rgba(235, 144, 112, 0.55);
   border-radius: 8px;
-  background: linear-gradient(145deg, rgba(235, 144, 112, 0.035), transparent 45%), var(--portal-geek-surface-1);
+  background: var(--portal-geek-surface-1);
 }
 
 .connection-details-card > .ant-card-head { min-height: 40px; padding-inline: 16px; font-size: 13px; }
@@ -110,7 +109,7 @@
 .connection-list-empty.ant-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; min-height: 180px; margin: 0; color: var(--portal-geek-text-muted); }
 .connection-list-empty .ant-empty-description { color: var(--portal-geek-text-muted); }
 .connection-details-empty { margin-block: 60px; }
-.connection-loading { position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; border: 1px solid rgba(103, 199, 209, 0.2); border-radius: 8px; background: rgba(30, 31, 34, 0.82); color: var(--portal-geek-text); font-size: 13px; }
+.connection-loading { position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; border: 1px solid var(--portal-geek-line-soft); border-radius: 8px; background: rgba(25, 26, 28, 0.92); color: var(--portal-geek-text); font-size: 13px; }
 
 @media (max-width: 780px) {
   .connection-page { padding: 12px; }

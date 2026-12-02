@@ -4,7 +4,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Alert, Card, Empty, Progress, Segmented, Spin, Table, Tag, Tooltip, Typography } from 'antd'
 import { serverMonitorManager } from '../utils/serverMonitor.js'
-import { formatFileSize } from '../utils/constants.js'
+import { formatFileSize, THEME_PRIMARY_COLOR_FALLBACK, THEME_TEXT_LINK } from '../utils/constants.js'
 import AppIcon from './AppIcon.jsx'
 
 const { Text } = Typography
@@ -158,7 +158,7 @@ const ServerMonitorPanel = ({ connectionId, active = true, onInitialStateChange 
                 </div>
                 <Progress
                   percent={snapshot.cpuPercent ?? 0}
-                  strokeColor="#eb9070"
+                  strokeColor={THEME_PRIMARY_COLOR_FALLBACK}
                   showInfo={false}
                   size="small"
                 />
@@ -168,7 +168,7 @@ const ServerMonitorPanel = ({ connectionId, active = true, onInitialStateChange 
                   <span>内存 <small className="server-monitor-memory-detail">{formatFileSize(snapshot.memoryUsedBytes)} / {formatFileSize(snapshot.memoryTotalBytes)}</small></span>
                   <strong>{memoryPercent.toFixed(1)}%</strong>
                 </div>
-                <Progress percent={memoryPercent} strokeColor="#67c7d1" showInfo={false} size="small" />
+                <Progress percent={memoryPercent} strokeColor={THEME_TEXT_LINK} showInfo={false} size="small" />
               </div>
             </div>
             <div className="server-process-heading">

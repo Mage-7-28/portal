@@ -7,6 +7,7 @@ import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { extractCss } from 'goober'
 import { Toaster, ToastBar, toast } from 'react-hot-toast'
+import { toastIconThemes } from '../src/utils/constants.js'
 
 const outputPath = path.resolve('src/style/react-hot-toast.css')
 const toastTypes = [ 'blank', 'success', 'error', 'loading' ]
@@ -26,6 +27,7 @@ const createToast = (type, visible, position, icon) => ({
   type,
   message: '静态样式预热',
   icon,
+  iconTheme: toastIconThemes[type],
   duration: 4_000,
   pauseDuration: 0,
   position,

@@ -4,12 +4,12 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/portal-logo.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#1e1f22" />
+    <meta name="theme-color" content="#191a1c" />
     <title>Portal</title>
     <style>
       :root {
         color-scheme: dark;
-        background: #1e1f22;
+        background: #191a1c;
       }
 
       html,
@@ -17,13 +17,13 @@
         margin: 0;
         min-width: 0;
         min-height: 100%;
-        background: #1e1f22;
+        background: #191a1c;
       }
 
       body {
         overflow: hidden;
         font-family: var(--global-font-family, 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'STSong', 'SimSun', Georgia, serif);
-        color: #e6e8eb;
+        color: #d1d3d9;
       }
 
       #root {
@@ -40,7 +40,7 @@
         min-height: 100dvh;
         padding: 24px;
         overflow: auto;
-        background: #1e1f22;
+        background: #191a1c;
         opacity: 1;
         transition: opacity 180ms ease-out;
       }
@@ -59,9 +59,9 @@
         box-sizing: border-box;
         margin: auto;
         padding: 20px;
-        border: 1px solid #45474d;
+        border: 1px solid #40434a;
         border-radius: 10px;
-        background: #2b2d30;
+        background: #26282c;
         box-shadow: 0 12px 32px rgba(0, 0, 0, .18);
       }
 
@@ -70,15 +70,15 @@
         height: 22px;
         flex-shrink: 0;
         box-sizing: border-box;
-        border: 2px solid rgba(203, 125, 98, .2);
-        border-top-color: #cb7d62;
+        border: 2px solid #40434a;
+        border-top-color: #3871e1;
         border-radius: 50%;
         animation: portal-loading-spin .8s linear infinite;
       }
 
       .loading-copy { min-width: 0; }
-      .loading-title { margin: 0; color: #e6e8eb; font-size: 14px; font-weight: 600; line-height: 1.5; }
-      .loading-status { margin: 4px 0 0; color: #a9adb6; font-size: 12px; line-height: 1.6; }
+      .loading-title { margin: 0; color: #d1d3d9; font-size: 14px; font-weight: 600; line-height: 1.5; }
+      .loading-status { margin: 4px 0 0; color: #9fa2a8; font-size: 12px; line-height: 1.6; }
 
       @keyframes portal-loading-spin { to { transform: rotate(360deg); } }
 

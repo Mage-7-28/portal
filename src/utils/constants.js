@@ -57,19 +57,25 @@ export const SftpConnectionStatus = {
 export const CONNECTION_TIMEOUT_MS = 30_000
 export const PROGRESS_UPDATE_INTERVAL_MS = 100
 
-// Ant Design 调色板使用兼容的十六进制强调色。
-export const THEME_PRIMARY_COLOR_FALLBACK = '#eb9070'
-// 基于 IDEA 深色新界面的炭灰分层：画布、岛屿面板和浮层保持明确层级。
-export const THEME_BG_PRIMARY = '#1e1f22'
-export const THEME_BG_SECONDARY = '#2b2d30'
-export const THEME_BG_INPUT = '#313438'
-export const THEME_BORDER_COLOR = '#45474d'
-export const THEME_TEXT_PRIMARY = '#e6e8eb'
-export const THEME_TEXT_SECONDARY = '#a9adb6'
-export const THEME_TEXT_LINK = '#67c7d1'
-export const THEME_SUCCESS = '#8fb996'
-export const THEME_WARNING = '#d0a965'
-export const THEME_DANGER = '#d86f6f'
+// 取自 IDEA Islands Dark 主题的语义颜色；自定义 CSS 同步使用这套调色板。
+export const THEME_PRIMARY_COLOR_FALLBACK = '#3871e1'
+export const THEME_BG_PRIMARY = '#191a1c'
+export const THEME_BG_SECONDARY = '#26282c'
+export const THEME_BG_INPUT = '#26282c'
+export const THEME_BORDER_COLOR = '#40434a'
+export const THEME_TEXT_PRIMARY = '#d1d3d9'
+export const THEME_TEXT_SECONDARY = '#9fa2a8'
+export const THEME_TEXT_LINK = '#71a1fe'
+export const THEME_SUCCESS = '#6db083'
+export const THEME_WARNING = '#d59637'
+export const THEME_DANGER = '#f57e84'
+
+// 通知宿主与静态 CSS 提取共用图标配色，避免安装包缺少对应颜色的样式。
+export const toastIconThemes = {
+  success: { primary: THEME_SUCCESS, secondary: THEME_BG_SECONDARY },
+  error: { primary: THEME_DANGER, secondary: THEME_BG_SECONDARY },
+  loading: { primary: THEME_PRIMARY_COLOR_FALLBACK, secondary: THEME_BORDER_COLOR }
+}
 
 // 摘要只用于展示；业务分类继续读取原始错误码，不能匹配翻译后的文案。
 const ERROR_SUMMARIES = {

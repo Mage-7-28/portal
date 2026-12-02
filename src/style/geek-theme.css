@@ -1,31 +1,28 @@
 /*
- * 基于 IDEA 深色群岛布局的低眩光科幻控制台主题。
- * 仅覆盖视觉令牌与布局呈现，不改变任何连接、传输或文件操作逻辑。
+ * IDEA Islands Dark 配色；颜色取自安装包中的 ManyIslandsDark.theme.json。
+ * 与 Ant Design 主题共享语义配色，终端输出继续使用用户选择的终端主题。
  */
 
 /* 主题令牌集中在根节点，业务组件只引用变量即可保持跨页面配色一致。 */
 :root {
-  --portal-geek-primary: #eb9070;
-  --portal-geek-canvas: #1e1f22;
-  --portal-geek-surface-0: #242529;
-  --portal-geek-surface-1: #2b2d30;
-  --portal-geek-surface-2: #313438;
-  --portal-geek-surface-hover: #393b40;
-  --portal-geek-line-soft: #45474d;
-  --portal-geek-line-strong: #5b5e66;
-  --portal-geek-text: #e6e8eb;
-  --portal-geek-text-muted: #a9adb6;
-  --portal-geek-teal: #67c7d1;
-  --portal-geek-success: #8fb996;
-  --portal-geek-shadow: rgba(0, 0, 0, 0.36);
+  --portal-geek-primary: #3871e1;
+  --portal-geek-canvas: #191a1c;
+  --portal-geek-surface-0: #212326;
+  --portal-geek-surface-1: #191a1c;
+  --portal-geek-surface-2: #26282c;
+  --portal-geek-surface-hover: #33353b;
+  --portal-geek-line-soft: #33353b;
+  --portal-geek-line-strong: #40434a;
+  --portal-geek-text: #d1d3d9;
+  --portal-geek-text-muted: #9fa2a8;
+  --portal-geek-text-dim: #73767c;
+  --portal-geek-link: #71a1fe;
+  --portal-geek-success: #6db083;
+  --portal-geek-warning: #d59637;
+  --portal-geek-danger: #f57e84;
+  --portal-geek-selection: #2a4371;
+  --portal-geek-selection-muted: #233558;
   color-scheme: dark;
-}
-
-/* 支持 LAB 的 WebView 使用更接近设计稿的强调色，不支持时沿用十六进制回退值。 */
-@supports (color: lab(68.9646% 33.16 32.3692)) {
-  :root {
-    --portal-geek-primary: lab(68.9646% 33.16 32.3692);
-  }
 }
 
 /* 动效只用于状态反馈，不移动内容布局，避免终端输出和文件列表产生跳动。 */
@@ -33,29 +30,25 @@
   0%,
   100% {
     opacity: 0.72;
-    box-shadow: 0 0 0 3px rgba(143, 185, 150, 0.08);
+    box-shadow: 0 0 0 3px rgba(109, 176, 131, 0.08);
   }
 
   50% {
     opacity: 1;
-    box-shadow: 0 0 0 4px rgba(143, 185, 150, 0.16);
+    box-shadow: 0 0 0 4px rgba(109, 176, 131, 0.16);
   }
 }
 
-/* 主界面采用 IDEA 的深炭灰画布，细网格只提供设备面板的空间感。 */
+/* 使用实色背景，避免网格与渐变改变 IDEA 原始色值。 */
 body {
-  background:
-    linear-gradient(90deg, rgba(166, 173, 183, 0.014) 1px, transparent 1px),
-    linear-gradient(rgba(166, 173, 183, 0.014) 1px, transparent 1px),
-    var(--portal-geek-canvas);
-  background-size: 48px 48px;
+  background: var(--portal-geek-canvas);
   color: var(--portal-geek-text);
 }
 
 /* 文本选择颜色与强调色保持一致，保证深色画布上的对比度。 */
 ::selection {
-  background: rgba(235, 144, 112, 0.36);
-  color: #ffffff;
+  background: var(--portal-geek-selection);
+  color: var(--portal-geek-text);
 }
 
 .app-shell {
@@ -67,15 +60,12 @@ body {
 .app-frame {
   border: 0;
   border-radius: 0;
-  background: var(--portal-geek-surface-0);
+  background: var(--portal-geek-surface-2);
   box-shadow: none;
 }
 
 .app-content {
-  background:
-    linear-gradient(90deg, rgba(255, 255, 255, 0.01) 1px, transparent 1px),
-    transparent;
-  background-size: 100% 100%;
+  background: var(--portal-geek-canvas);
 }
 
 .download-status {
@@ -83,10 +73,7 @@ body {
   padding-inline: 11px;
   border-top-color: var(--portal-geek-line-soft);
   border-radius: 0;
-  background:
-    linear-gradient(90deg, rgba(127, 166, 164, 0.055), transparent 36%),
-    #27292c;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.018);
+  background: var(--portal-geek-surface-2);
   color: var(--portal-geek-text-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -98,7 +85,7 @@ body {
 }
 
 .download-status-path {
-  color: #969aa2;
+  color: var(--portal-geek-text-muted);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 11px;
 }
@@ -109,139 +96,36 @@ body {
   height: 5px;
   margin: 0;
   border-radius: 50%;
-  background: var(--portal-geek-teal);
+  background: var(--portal-geek-link);
   content: '';
 }
 
-/* 统一按钮、输入框与焦点的边界表现，保持柔和且明确的可访问性提示。 */
-.ant-btn {
-  position: relative;
-  overflow: hidden;
-  border-color: var(--portal-geek-line-soft);
-  background: var(--portal-geek-surface-2);
-  color: var(--portal-geek-text);
-  transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease, transform 150ms ease;
-}
-
-.ant-btn::after {
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background: linear-gradient(110deg, transparent 20%, rgba(255, 255, 255, 0.13), transparent 80%);
-  content: '';
-  transform: translateX(-120%);
-  pointer-events: none;
-}
-
-.ant-btn:not(:disabled):hover::after {
-  animation: portal-button-sweep 380ms ease-out;
-}
-
-@keyframes portal-button-sweep {
-  to { transform: translateX(120%); }
-}
-
-.ant-btn:not(:disabled):hover {
-  border-color: var(--portal-geek-line-strong);
-  background: var(--portal-geek-surface-hover);
-  color: #ffffff;
-}
-
-.ant-btn:not(:disabled):active {
-  transform: translateY(1px);
-}
-
-.ant-btn-text:not(:disabled) {
-  border-color: transparent;
-  background: transparent;
-}
-
-.ant-btn-text:not(:disabled):hover {
-  border-color: rgba(103, 199, 209, 0.25);
-  background: rgba(103, 199, 209, 0.065);
-}
-
-.ant-btn-primary:not(:disabled) {
-  border-color: #f0aa90 !important;
-  background: var(--portal-geek-primary) !important;
-  color: #251e1b !important;
-}
-
-.ant-btn-primary:not(:disabled):hover {
-  border-color: #ffc0a8 !important;
-  background: #ef9a7d !important;
-}
-
-.ant-btn-dangerous:not(:disabled) {
-  border-color: #b96d6b !important;
-  background: #944f51 !important;
-}
-
-.ant-btn-dangerous:not(:disabled):hover {
-  border-color: #e0807c !important;
-  background: #ae5d5d !important;
-}
-
-.ant-btn:focus-visible,
-.ant-input:focus,
-.ant-input-affix-wrapper-focused {
-  outline-color: rgba(103, 199, 209, 0.65);
-  box-shadow: 0 0 0 2px rgba(103, 199, 209, 0.12) !important;
-}
-
-.ant-input,
-.ant-input-affix-wrapper,
-.ant-input-number,
-.ant-input-number-input {
-  border-color: var(--portal-geek-line-soft) !important;
-  background: var(--portal-geek-canvas) !important;
-  color: var(--portal-geek-text) !important;
-}
-
-.ant-input::placeholder,
-.ant-input-number-input::placeholder {
-  color: #858991;
+/* 控件状态由 Ant Design 令牌负责，避免覆盖危险、禁用和校验失败的颜色。 */
+.ant-btn:focus-visible {
+  outline: 2px solid var(--portal-geek-primary);
+  outline-offset: 2px;
 }
 
 .ant-input-password-icon,
-.ant-typography-copy,
-.ant-typography-copy-success {
+.ant-typography-copy {
   color: var(--portal-geek-text-muted);
 }
 
 .ant-input-password-icon:hover,
-.ant-typography-copy:hover,
-.ant-typography-copy-success:hover {
+.ant-typography-copy:hover {
   color: var(--portal-geek-primary);
 }
 
-/* 浮层也沿用设备面板语言，避免下拉菜单和提示框回退为默认组件观感。 */
+/* 浮层和提示使用 IDEA 对应的层级色。 */
 .ant-modal-mask {
   background: rgba(15, 16, 18, 0.68) !important;
 }
 
 .ant-dropdown .ant-dropdown-menu,
-.ant-popover .ant-popover-inner,
-.ant-tooltip .ant-tooltip-inner {
-  border: 1px solid var(--portal-geek-line-strong);
-  border-top-color: rgba(103, 199, 209, 0.45);
-  background: var(--portal-geek-surface-1);
+.ant-popover .ant-popover-inner {
+  border: 1px solid var(--portal-geek-line-soft);
+  background: var(--portal-geek-surface-2);
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.34);
-}
-
-.ant-dropdown .ant-dropdown-menu-item,
-.ant-dropdown .ant-dropdown-menu-submenu-title {
-  color: var(--portal-geek-text);
-}
-
-.ant-dropdown .ant-dropdown-menu-item:hover,
-.ant-dropdown .ant-dropdown-menu-submenu-title:hover {
-  background: rgba(137, 170, 165, 0.12);
-}
-
-.ant-dropdown .ant-dropdown-menu-item-selected {
-  background: rgba(235, 144, 112, 0.15);
-  color: #ffffff;
 }
 
 .ant-popover .ant-popover-inner-content,
@@ -249,14 +133,13 @@ body {
   color: var(--portal-geek-text);
 }
 
-.ant-popover .ant-popover-arrow::before,
-.ant-tooltip .ant-tooltip-arrow::before {
-  background: var(--portal-geek-surface-1);
+.ant-popover .ant-popover-arrow::before {
+  background: var(--portal-geek-surface-2);
 }
 
-.ant-alert {
-  border-color: var(--portal-geek-line-strong);
-  background: rgba(49, 52, 56, 0.96);
+.ant-tooltip .ant-tooltip-inner,
+.ant-tooltip .ant-tooltip-arrow::before {
+  background: var(--portal-geek-surface-hover);
 }
 
 .ant-alert .ant-alert-title,
@@ -278,9 +161,7 @@ body {
 /* 文件区将服务器状态、操作与路径导航收拢为同一控制台头部。 */
 .file-browser {
   padding: 12px;
-  background:
-    linear-gradient(180deg, rgba(127, 166, 164, 0.03), transparent 140px),
-    transparent;
+  background: var(--portal-geek-canvas);
 }
 
 .file-workspace-header {
@@ -289,24 +170,7 @@ body {
   overflow: hidden;
   border: 1px solid var(--portal-geek-line-soft);
   border-radius: 7px;
-  background:
-    linear-gradient(135deg, rgba(235, 144, 112, 0.055), transparent 38%),
-    linear-gradient(225deg, rgba(127, 166, 164, 0.055), transparent 48%),
-    #292b2f;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035);
-}
-
-.file-workspace-header::before {
-  position: absolute;
-  top: 0;
-  right: 18px;
-  left: 18px;
-  height: 2px;
-  border-radius: 0 0 2px 2px;
-  background: linear-gradient(90deg, transparent, var(--portal-geek-primary) 32%, var(--portal-geek-teal) 72%, transparent);
-  content: '';
-  opacity: 0.72;
-  pointer-events: none;
+  background: var(--portal-geek-surface-1);
 }
 
 .path-toolbar {
@@ -321,7 +185,7 @@ body {
 }
 
 .toolbar-icon-button.ant-btn:hover {
-  border-color: var(--portal-geek-teal);
+  border-color: var(--portal-geek-primary);
   background: var(--portal-geek-surface-hover);
   color: #ffffff;
 }
@@ -329,14 +193,12 @@ body {
 .remote-path-bar {
   border-color: var(--portal-geek-line-soft);
   border-radius: 6px;
-  background:
-    linear-gradient(90deg, rgba(127, 166, 164, 0.055), transparent 26%),
-    #222326;
+  background: var(--portal-geek-canvas);
 }
 
 .remote-path-bar:focus-within {
-  border-color: var(--portal-geek-teal);
-  box-shadow: inset 2px 0 0 var(--portal-geek-primary), 0 0 0 1px rgba(127, 166, 164, 0.12);
+  border-color: var(--portal-geek-primary);
+  box-shadow: 0 0 0 1px var(--portal-geek-primary);
 }
 
 .remote-path-icon {
@@ -360,9 +222,7 @@ body {
   min-height: 37px;
   border-color: var(--portal-geek-line-soft);
   border-radius: 6px;
-  background:
-    linear-gradient(90deg, rgba(127, 166, 164, 0.045), transparent 34%),
-    #292b2f;
+  background: var(--portal-geek-surface-1);
 }
 
 .file-workspace-header .connection-toolbar {
@@ -370,7 +230,7 @@ body {
   margin: 0;
   padding: 0 1px 8px;
   border: 0;
-  border-bottom: 1px solid rgba(91, 94, 102, 0.65);
+  border-bottom: 1px solid var(--portal-geek-line-soft);
   border-radius: 0;
   background: transparent;
 }
@@ -387,7 +247,7 @@ body {
   align-self: center;
   box-sizing: border-box;
   background: var(--portal-geek-success);
-  box-shadow: 0 0 0 3px rgba(143, 185, 150, 0.09);
+  box-shadow: 0 0 0 3px rgba(109, 176, 131, 0.09);
   animation: portal-status-pulse 3.2s ease-in-out infinite;
 }
 
@@ -398,10 +258,7 @@ body {
 .file-list-shell {
   border-color: var(--portal-geek-line-soft);
   border-radius: 7px;
-  background:
-    linear-gradient(rgba(166, 173, 183, 0.018) 1px, transparent 1px),
-    var(--portal-geek-canvas);
-  background-size: 100% 46px;
+  background: var(--portal-geek-canvas);
   scrollbar-gutter: stable;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.018),
@@ -410,34 +267,28 @@ body {
 
 .file-list-shell.is-upload-drop-target {
   border-color: var(--portal-geek-primary);
-  background:
-    linear-gradient(rgba(235, 144, 112, 0.052) 1px, transparent 1px),
-    #302b2d;
-  box-shadow: inset 0 0 0 1px rgba(235, 144, 112, 0.16);
+  background: var(--portal-geek-selection-muted);
+  box-shadow: inset 0 0 0 1px var(--portal-geek-primary);
 }
 
 .file-list-item.ant-list-item {
   min-height: 46px;
-  border-block-end-color: rgba(91, 94, 102, 0.52) !important;
+  border-block-end-color: var(--portal-geek-surface-2) !important;
 }
 
 .file-item-row:hover .file-list-item,
 .file-item-row:focus-visible .file-list-item {
-  background: rgba(69, 72, 78, 0.58);
+  background: #ffffff10;
 }
 
 .file-item-row.is-selected .file-list-item,
 .file-item-row.is-selected:hover .file-list-item {
-  background: linear-gradient(90deg, rgba(235, 144, 112, 0.16), rgba(127, 166, 164, 0.045));
-  box-shadow: inset 3px 0 0 var(--portal-geek-primary);
+  background: var(--portal-geek-selection);
+  box-shadow: none;
 }
 
 .file-item-meta .ant-list-item-meta-avatar {
   height: 28px;
-}
-
-.file-type-icon {
-  filter: saturate(0.92) brightness(1.08);
 }
 
 .file-item-name {
@@ -466,7 +317,7 @@ body {
 .selection-action-bar {
   border-color: var(--portal-geek-line-strong);
   border-radius: 7px;
-  background: rgba(47, 49, 54, 0.97);
+  background: var(--portal-geek-surface-2);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.04);
   backdrop-filter: blur(8px);
 }
@@ -479,7 +330,7 @@ body {
 /* 紧凑弹窗标题、上传区和关于页沿用同一套面板语言。 */
 .compact-modal .ant-modal-header {
   padding-bottom: 9px;
-  border-bottom: 1px solid rgba(69, 71, 77, 0.72);
+  border-bottom: 1px solid var(--portal-geek-line-soft);
 }
 
 .compact-modal .ant-modal-title {
@@ -489,46 +340,40 @@ body {
 
 .compact-modal .ant-modal-container {
   border: 1px solid var(--portal-geek-line-soft);
-  border-top-color: rgba(103, 199, 209, 0.5);
   border-radius: 8px;
   box-shadow: 0 20px 70px rgba(0, 0, 0, 0.4);
 }
 
 .compact-modal .ant-modal-close:hover {
   color: var(--portal-geek-primary);
-  background: rgba(235, 144, 112, 0.1);
+  background: #ffffff17;
 }
 
 .compact-form .ant-form-item-label > label {
-  color: #d9dce1;
+  color: var(--portal-geek-text);
 }
 
 .compact-form > .modal-actions {
   margin-top: 2px;
   padding-top: 11px;
-  border-top: 1px solid rgba(69, 71, 77, 0.72);
+  border-top: 1px solid var(--portal-geek-line-soft);
 }
 
 .connection-test-result {
   border-radius: 7px;
-  background: rgba(30, 31, 34, 0.72);
+  background: var(--portal-geek-canvas);
 }
 
 .upload-drop-zone.ant-upload-drag {
   border-color: var(--portal-geek-line-strong);
   border-radius: 6px;
-  background:
-    linear-gradient(rgba(166, 173, 183, 0.022) 1px, transparent 1px),
-    #232529;
-  background-size: 100% 26px;
+  background: var(--portal-geek-canvas);
 }
 
 .upload-drop-zone.ant-upload-drag:hover,
 .upload-drop-zone.ant-upload-drag.is-dragging {
   border-color: var(--portal-geek-primary);
-  background:
-    linear-gradient(rgba(235, 144, 112, 0.036) 1px, transparent 1px),
-    #302b2d;
+  background: var(--portal-geek-selection-muted);
 }
 
 .upload-drop-icon,
@@ -537,7 +382,7 @@ body {
 }
 
 .upload-picker-list {
-  background: #202124;
+  background: var(--portal-geek-canvas);
 }
 
 .about-logo {
@@ -551,7 +396,7 @@ body {
 .about-meta {
   border-top-color: var(--portal-geek-line-soft);
   border-bottom-color: var(--portal-geek-line-soft);
-  color: var(--portal-geek-teal);
+  color: var(--portal-geek-link);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
@@ -561,23 +406,20 @@ body {
 
 .about-repository.ant-btn {
   border-color: var(--portal-geek-line-strong);
-  background: rgba(31, 32, 34, 0.82);
+  background: var(--portal-geek-canvas);
 }
 
 .about-repository.ant-btn:hover,
 .about-repository.ant-btn:focus-visible {
   border-color: var(--portal-geek-primary);
-  background: rgba(66, 47, 46, 0.72);
+  background: var(--portal-geek-selection-muted);
   color: var(--portal-geek-text);
 }
 
 /* 终端状态栏与模拟器使用同一面板语言，ANSI 前景色保持不变。 */
 .terminal-window-shell {
   --terminal-window-gap: 8px;
-  background:
-    linear-gradient(rgba(166, 173, 183, 0.018) 1px, transparent 1px),
-    var(--portal-geek-canvas);
-  background-size: 100% 30px;
+  background: var(--portal-geek-surface-2);
   padding: 10px 12px 8px;
 }
 
@@ -587,10 +429,8 @@ body {
   padding: 0 10px;
   border: 1px solid var(--portal-geek-line-soft);
   border-radius: 6px;
-  background:
-    linear-gradient(90deg, rgba(127, 166, 164, 0.055), transparent 42%),
-    #292b2f;
-  color: #c0c4ca;
+  background: var(--portal-geek-surface-1);
+  color: var(--portal-geek-text-muted);
 }
 
 .terminal-connection-meta .app-icon,
@@ -612,21 +452,20 @@ body {
   border-radius: 6px;
   background: var(--terminal-background, #1e1e2e);
   box-shadow:
-    inset 0 1px 0 rgba(127, 166, 164, 0.07),
+    inset 0 1px 0 rgba(255, 255, 255, 0.04),
     0 5px 18px rgba(0, 0, 0, 0.08);
   transition: border-color 180ms ease, box-shadow 180ms ease;
 }
 
 .terminal-window-shell .terminal-emulator:focus-within {
-  border-color: var(--portal-geek-teal);
+  border-color: var(--portal-geek-primary);
   box-shadow:
-    inset 0 0 0 1px rgba(127, 166, 164, 0.08),
-    0 0 0 1px rgba(127, 166, 164, 0.14);
+    0 0 0 1px var(--portal-geek-primary);
 }
 
 /* 终端缓冲区使用低对比度滚动条，Chromium 与 WebKit 同时提供稳定的轨道留白。 */
 .terminal-emulator .xterm-viewport {
-  scrollbar-color: #646970 rgba(0, 0, 0, 0.14);
+  scrollbar-color: #80808059 rgba(0, 0, 0, 0.14);
   scrollbar-width: thin;
   scrollbar-gutter: stable;
   overscroll-behavior: contain;
@@ -647,15 +486,15 @@ body {
   border: 3px solid transparent;
   border-radius: 999px;
   background-clip: padding-box;
-  background-color: #5b6067;
+  background-color: #80808059;
 }
 
 .terminal-emulator .xterm-viewport::-webkit-scrollbar-thumb:hover {
-  background-color: #777c85;
+  background-color: #8080808c;
 }
 
 .terminal-emulator .xterm-viewport::-webkit-scrollbar-thumb:active {
-  background-color: var(--portal-geek-teal);
+  background-color: var(--portal-geek-link);
 }
 
 /* 强制颜色模式下交给系统接管滚动条颜色，避免固定深色值降低可见性。 */
@@ -674,16 +513,22 @@ body {
 
 .terminal-close-button.ant-btn {
   min-height: 26px;
-  color: #d3d6da;
+  color: var(--portal-geek-text);
 }
 
 /* 预览区与代码阅读器也使用深色画布，避免切换内容时出现旧棕灰底。 */
-.file-preview,
 .image-preview-shell {
   border-color: var(--portal-geek-line-soft);
   border-radius: 6px;
   background: var(--portal-geek-canvas);
   color: var(--portal-geek-text);
+}
+
+.file-preview {
+  border-color: var(--portal-geek-line-soft);
+  border-radius: 6px;
+  background: #1e1e1e;
+  color: #c9d1d9;
 }
 
 .preview-loading {
@@ -695,15 +540,16 @@ body {
   color: var(--portal-geek-text-muted);
 }
 
+/* 代码 token 对齐 IDEA 当前的 GitHub Dark Experimental 编辑器方案。 */
 .code-preview .token.comment,
 .code-preview .token.prolog,
 .code-preview .token.doctype,
 .code-preview .token.cdata {
-  color: #858991;
+  color: #8b949e;
 }
 
 .code-preview .token.punctuation {
-  color: #c3c6cc;
+  color: #c9d1d9;
 }
 
 .code-preview .token.property,
@@ -712,7 +558,7 @@ body {
 .code-preview .token.number,
 .code-preview .token.constant,
 .code-preview .token.symbol {
-  color: #d99a82;
+  color: #79c0ff;
 }
 
 .code-preview .token.selector,
@@ -720,7 +566,7 @@ body {
 .code-preview .token.string,
 .code-preview .token.char,
 .code-preview .token.builtin {
-  color: #9fbd92;
+  color: #a5d6ff;
 }
 
 .code-preview .token.operator,
@@ -728,29 +574,29 @@ body {
 .code-preview .token.url,
 .code-preview .language-css .token.string,
 .code-preview .style .token.string {
-  color: #c7cbd2;
+  color: #ff7b72;
 }
 
 .code-preview .token.atrule,
 .code-preview .token.attr-value,
 .code-preview .token.keyword {
-  color: #e1a383;
+  color: #ff7b72;
 }
 
 .code-preview .token.function,
 .code-preview .token.class-name {
-  color: #a9bfd0;
+  color: #d2a8ff;
 }
 
 .code-preview .token.regex,
 .code-preview .token.important,
 .code-preview .token.variable {
-  color: #de7d7a;
+  color: #ffa657;
 }
 
 /* 浏览器与各桌面 WebView 使用一致的细滚动条，保证滚动区域明显且不抢眼。 */
 * {
-  scrollbar-color: #5b5e66 transparent;
+  scrollbar-color: #80808059 transparent;
   scrollbar-width: thin;
 }
 
@@ -762,12 +608,12 @@ body {
 *::-webkit-scrollbar-thumb {
   border: 2px solid transparent;
   border-radius: 999px;
-  background: #5b5e66;
+  background: #80808059;
   background-clip: padding-box;
 }
 
 *::-webkit-scrollbar-thumb:hover {
-  background: #777a82;
+  background: #8080808c;
   background-clip: padding-box;
 }
 

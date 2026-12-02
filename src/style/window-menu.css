@@ -1,6 +1,6 @@
 .download-path-description {
   margin: 0 0 12px;
-  color: #a9b4b5;
+  color: var(--portal-geek-text-muted);
   font-size: 12px;
   line-height: 1.7;
 }
@@ -10,22 +10,22 @@
   align-items: flex-start;
   gap: 12px;
   padding: 14px;
-  border: 1px solid #3c4547;
+  border: 1px solid var(--portal-geek-line-soft);
   border-radius: 9px;
-  background: rgb(103 199 209 / 4%);
+  background: var(--portal-geek-selection-muted);
 }
 
 .download-path-location > .app-icon {
   flex: 0 0 auto;
   margin-top: 1px;
-  color: #67c7d1;
+  color: var(--portal-geek-link);
 }
 
 .download-path-value {
   flex: 1 1 auto;
   min-width: 0;
   margin: 0;
-  color: #e1e8e9;
+  color: var(--portal-geek-text);
   font: 12px/1.75 ui-monospace, 'SF Mono', Menlo, monospace;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
@@ -33,7 +33,7 @@
 }
 
 .download-path-location.is-empty .download-path-value {
-  color: #a9b4b5;
+  color: var(--portal-geek-text-muted);
   font-family: var(--global-font-family);
 }
 
@@ -55,10 +55,10 @@
   width: 42px;
   height: 42px;
   place-items: center;
-  border: 1px solid rgb(103 199 209 / 28%);
+  border: 1px solid var(--portal-geek-line-soft);
   border-radius: 11px;
-  color: #83d4dc;
-  background: linear-gradient(145deg, rgb(103 199 209 / 16%), rgb(103 199 209 / 3%));
+  color: var(--portal-geek-link);
+  background: var(--portal-geek-selection-muted);
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 5%);
 }
 
@@ -75,14 +75,14 @@
 }
 
 .shortcuts-heading-title {
-  color: #eef3f3;
+  color: var(--portal-geek-text);
   font-size: 16px;
   font-weight: 600;
   line-height: 1.4;
 }
 
 .shortcuts-heading-subtitle {
-  color: #9ba8a9;
+  color: var(--portal-geek-text-muted);
   font-size: 12px;
   font-weight: 400;
   line-height: 1.5;
@@ -93,7 +93,7 @@
   padding: 1px 3px 2px 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-color: #4e5b5d transparent;
+  scrollbar-color: var(--portal-geek-line-soft) transparent;
   scrollbar-width: thin;
 }
 
@@ -107,7 +107,7 @@
 
 .shortcuts-intro p {
   margin: 0;
-  color: #a9b4b5;
+  color: var(--portal-geek-text-muted);
   font-size: 12px;
   line-height: 1.5;
 }
@@ -115,10 +115,10 @@
 .shortcuts-platform {
   flex: 0 0 auto;
   padding: 3px 8px;
-  border: 1px solid rgb(103 199 209 / 22%);
+  border: 1px solid var(--portal-geek-line-soft);
   border-radius: 999px;
-  color: #98d9de;
-  background: rgb(103 199 209 / 7%);
+  color: var(--portal-geek-link);
+  background: var(--portal-geek-selection-muted);
   font-size: 10px;
   font-weight: 600;
   line-height: 1.4;
@@ -135,9 +135,9 @@
 .shortcuts-group {
   min-width: 0;
   padding: 12px;
-  border: 1px solid #384244;
+  border: 1px solid var(--portal-geek-line-soft);
   border-radius: 8px;
-  background: linear-gradient(150deg, rgb(255 255 255 / 3%), rgb(255 255 255 / 1%));
+  background: var(--portal-geek-surface-2);
 }
 
 .shortcuts-group:first-child:nth-last-child(odd) {
@@ -157,7 +157,7 @@
 
 .shortcuts-group-heading h2 {
   margin: 0;
-  color: #dce6e6;
+  color: var(--portal-geek-text);
   font-size: 12px;
   font-weight: 600;
   line-height: 1.5;
@@ -165,7 +165,7 @@
 
 .shortcuts-group-heading p {
   margin: 3px 0 0;
-  color: #8e9c9e;
+  color: var(--portal-geek-text-muted);
   font-size: 11px;
   line-height: 1.5;
 }
@@ -181,12 +181,12 @@
   justify-content: space-between;
   gap: 8px;
   padding: 7px 0;
-  border-top: 1px solid rgb(153 176 178 / 10%);
+  border-top: 1px solid var(--portal-geek-line-soft);
 }
 
 .shortcuts-row dt {
   min-width: 0;
-  color: #c4cece;
+  color: var(--portal-geek-text);
   font-size: 12px;
   line-height: 1.5;
   overflow-wrap: anywhere;
@@ -208,7 +208,7 @@
 }
 
 .shortcuts-key-plus {
-  color: #78888a;
+  color: var(--portal-geek-text-dim);
   font-size: 10px;
   line-height: 1;
 }
@@ -219,11 +219,11 @@
   min-height: 23px;
   padding: 1px 5px;
   place-items: center;
-  border: 1px solid #4e5c5e;
-  border-bottom-color: #697678;
+  border: 1px solid var(--portal-geek-line-strong);
+  border-bottom-color: var(--portal-geek-line-strong);
   border-radius: 5px;
-  color: #e0e9e9;
-  background: #303a3c;
+  color: var(--portal-geek-text);
+  background: var(--portal-geek-surface-hover);
   box-shadow: 0 1px 0 rgb(0 0 0 / 35%), inset 0 1px 0 rgb(255 255 255 / 4%);
   font: 11px/1.25 ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   white-space: nowrap;
@@ -231,7 +231,7 @@
 
 .shortcuts-scope-note {
   margin: 12px 0 0;
-  color: #8e9c9e;
+  color: var(--portal-geek-text-muted);
   font-size: 11px;
   line-height: 1.6;
 }

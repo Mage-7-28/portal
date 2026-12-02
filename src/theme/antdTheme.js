@@ -14,23 +14,58 @@ export const AntdThemeConfig = {
   cssVar: { key: 'portal' },
   token: {
     colorPrimary: THEME_PRIMARY_COLOR_FALLBACK,
+    colorPrimaryHover: '#538af9',
+    colorPrimaryActive: '#2f5eb9',
+    colorPrimaryBg: '#233558',
+    colorPrimaryBgHover: '#2a4371',
+    colorPrimaryBorder: '#2e4d89',
+    colorPrimaryBorderHover: '#3871e1',
+    colorPrimaryText: THEME_TEXT_LINK,
+    colorPrimaryTextHover: THEME_TEXT_LINK,
+    colorPrimaryTextActive: THEME_TEXT_LINK,
     colorBgBase: THEME_BG_PRIMARY,
-    colorBgContainer: THEME_BG_SECONDARY,
+    colorBgLayout: THEME_BG_SECONDARY,
+    colorBgContainer: THEME_BG_PRIMARY,
+    colorBgContainerDisabled: THEME_BG_PRIMARY,
     colorBgElevated: THEME_BG_INPUT,
+    colorBgSpotlight: '#33353b',
     colorBorder: THEME_BORDER_COLOR,
+    colorBorderSecondary: '#26282c',
+    colorBorderDisabled: '#33353b',
     colorText: THEME_TEXT_PRIMARY,
     colorTextSecondary: THEME_TEXT_SECONDARY,
+    colorTextTertiary: '#73767c',
+    colorTextQuaternary: '#4c4f56',
+    colorTextDisabled: '#4c4f56',
+    colorTextPlaceholder: '#73767c',
     colorLink: THEME_TEXT_LINK,
+    colorLinkHover: THEME_TEXT_LINK,
+    colorLinkActive: THEME_TEXT_LINK,
     colorInfo: THEME_TEXT_LINK,
+    colorInfoText: THEME_TEXT_LINK,
+    colorInfoBg: '#233558',
+    colorInfoBorder: '#2e4d89',
     colorSuccess: THEME_SUCCESS,
+    colorSuccessText: THEME_SUCCESS,
+    colorSuccessBg: '#203b2a',
+    colorSuccessBorder: '#29583c',
     colorWarning: THEME_WARNING,
+    colorWarningText: THEME_WARNING,
+    colorWarningBg: '#44321d',
+    colorWarningBorder: '#694820',
     colorError: THEME_DANGER,
+    colorErrorText: THEME_DANGER,
+    colorErrorBg: '#56272b',
+    colorErrorBorder: '#80383e',
+    controlItemBgHover: '#ffffff10',
+    controlItemBgActive: '#2a4371',
+    controlItemBgActiveHover: '#2e4d89',
     borderRadius: 5,
     borderRadiusLG: 8,
     motionDurationFast: '0.15s',
     motionDurationMid: '0.18s',
     motionDurationSlow: '0.24s',
-    controlOutline: 'rgba(103, 199, 209, 0.14)',
+    controlOutline: '#3871e1',
     controlOutlineWidth: 2,
     fontFamily: GlobalFontFamily,
     fontSize: 14,
@@ -44,35 +79,76 @@ export const AntdThemeConfig = {
     marginSM: 8,
     wireframe: false
   },
-  algorithm: [ theme.darkAlgorithm, theme.compactAlgorithm ],
+  // darkAlgorithm 会重算种子色；恢复 IDEA 原值，避免主按钮和状态色被二次调暗。
+  algorithm: [ seed => ({
+    ...theme.darkAlgorithm(seed),
+    colorPrimary: seed.colorPrimary,
+    colorLink: seed.colorLink,
+    colorInfo: seed.colorInfo,
+    colorSuccess: seed.colorSuccess,
+    colorWarning: seed.colorWarning,
+    colorError: seed.colorError
+  }), theme.compactAlgorithm ],
   components: {
     Popover: {
       colorBgElevated: THEME_BG_INPUT
     },
+    Dropdown: {
+      colorPrimary: THEME_TEXT_PRIMARY
+    },
     Card: {
-      headerBg: THEME_BG_SECONDARY,
+      headerBg: THEME_BG_PRIMARY,
       actionsBg: THEME_BG_SECONDARY,
       paddingLG: 14,
       paddingSM: 10
     },
     Modal: {
       titleFontSize: 15,
-      contentBg: THEME_BG_SECONDARY,
-      headerBg: THEME_BG_SECONDARY
+      contentBg: THEME_BG_PRIMARY,
+      headerBg: THEME_BG_PRIMARY
     },
     Button: {
-      primaryShadow: '0 2px 10px rgba(235, 144, 112, 0.14)',
-      defaultShadow: '0 1px 0 rgba(255, 255, 255, 0.025)',
-      defaultHoverBorderColor: THEME_TEXT_LINK
+      primaryShadow: 'none',
+      dangerShadow: 'none',
+      defaultShadow: 'none',
+      defaultBg: 'transparent',
+      defaultColor: THEME_TEXT_PRIMARY,
+      defaultHoverColor: THEME_TEXT_PRIMARY,
+      defaultActiveColor: THEME_TEXT_PRIMARY,
+      defaultHoverBorderColor: '#5f6269',
+      defaultActiveBorderColor: '#5f6269',
+      defaultHoverBg: '#ffffff17',
+      defaultActiveBg: '#ffffff29',
+      colorError: '#c54e58',
+      colorErrorHover: '#e4656e',
+      colorErrorActive: '#a4414a'
     },
     Input: {
-      activeBorderColor: THEME_TEXT_LINK,
-      hoverBorderColor: THEME_TEXT_LINK,
-      activeShadow: '0 0 0 2px rgba(103, 199, 209, 0.12)'
+      activeBorderColor: THEME_PRIMARY_COLOR_FALLBACK,
+      hoverBorderColor: '#5f6269',
+      activeShadow: '0 0 0 1px #3871e1'
+    },
+    Select: {
+      selectorBg: THEME_BG_SECONDARY,
+      optionSelectedBg: '#2a4371',
+      optionSelectedColor: THEME_TEXT_PRIMARY,
+      optionActiveBg: '#ffffff10',
+      activeBorderColor: THEME_PRIMARY_COLOR_FALLBACK,
+      hoverBorderColor: '#5f6269',
+      activeOutlineColor: '#3871e1'
+    },
+    Segmented: {
+      trackBg: THEME_BG_SECONDARY,
+      itemSelectedBg: '#2a4371',
+      itemSelectedColor: THEME_TEXT_PRIMARY,
+      itemHoverBg: '#33353b'
     },
     Table: {
       headerBg: THEME_BG_SECONDARY,
-      rowHoverBg: 'rgba(255, 255, 255, 0.045)',
+      headerColor: THEME_TEXT_PRIMARY,
+      rowHoverBg: '#ffffff10',
+      rowSelectedBg: '#2a4371',
+      rowSelectedHoverBg: '#2e4d89',
       cellPaddingBlockSM: 6,
       cellPaddingInlineSM: 8
     },
@@ -87,7 +163,7 @@ export const AntdThemeConfig = {
     },
     Progress: {
       defaultColor: THEME_PRIMARY_COLOR_FALLBACK,
-      remainingColor: 'rgba(255, 255, 255, 0.08)'
+      remainingColor: THEME_BORDER_COLOR
     }
   }
 }

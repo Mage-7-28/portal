@@ -18,7 +18,7 @@
   overflow: hidden;
   border: 0;
   border-radius: 0;
-  background: #1f1f1f;
+  background: var(--portal-geek-canvas);
 }
 
 .app-content {
@@ -39,7 +39,7 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
-  color: #aaa69d;
+  color: var(--portal-geek-text-muted);
   font-size: 12px;
 }
 
@@ -47,14 +47,14 @@
   width: 100%;
   height: 100dvh;
   box-sizing: border-box;
-  background: #1f1f1f;
+  background: var(--portal-geek-canvas);
 }
 
 .terminal-loading-indicator {
   width: 12px;
   height: 12px;
-  border: 2px solid rgba(170, 166, 157, 0.28);
-  border-top-color: #d0a965;
+  border: 2px solid var(--portal-geek-line-strong);
+  border-top-color: var(--portal-geek-primary);
   border-radius: 50%;
   animation: terminal-loading-spin 0.8s linear infinite;
 }
@@ -76,7 +76,7 @@
   justify-content: center;
   padding: 24px;
   box-sizing: border-box;
-  color: #aaa69d;
+  color: var(--portal-geek-text-muted);
   text-align: center;
 }
 
@@ -84,13 +84,13 @@
   width: 28px;
   height: 28px;
   margin-bottom: 10px;
-  color: #eb9070;
+  color: var(--portal-geek-primary);
 }
 
 .session-connection-state p {
   max-width: min(520px, 92%);
   margin: 14px 0 0;
-  color: #c0bcb4;
+  color: var(--portal-geek-text-muted);
   font-size: 12px;
 }
 
@@ -112,10 +112,10 @@
   min-height: 26px;
   padding: 0 8px;
   overflow: hidden;
-  border-top: 1px solid #3c3f41;
+  border-top: 1px solid var(--portal-geek-line-soft);
   border-radius: 0;
-  background: #252526;
-  color: #c0bcb4;
+  background: var(--portal-geek-surface-2);
+  color: var(--portal-geek-text-muted);
   font-size: 12px;
   line-height: 26px;
 }
@@ -134,7 +134,7 @@
   flex: 0 0 auto;
   align-items: center;
   gap: 6px;
-  color: #e8e5de;
+  color: var(--portal-geek-text);
   font-weight: 600;
   line-height: 1.2;
 }
@@ -167,8 +167,8 @@
 body {
   padding: 0;
   margin: 0;
-  background-color: #1f1f1f;
-  color: #ebe8e1;
+  background-color: var(--portal-geek-canvas);
+  color: var(--portal-geek-text);
   overflow: hidden;
   min-height: 100%;
   font-size: 14px;
@@ -192,12 +192,10 @@ html,
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   padding: 12px;
-  border: 1px solid #3c3f41;
+  border: 1px solid var(--portal-geek-line-soft);
   border-radius: 4px;
-  background:
-    radial-gradient(circle at 78% 0%, rgba(127, 166, 164, 0.08), transparent 34%),
-    #1f1f1f;
-  color: #e8e5de;
+  background: var(--portal-geek-canvas);
+  color: var(--portal-geek-text);
   font: 13px/1.6 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
@@ -210,7 +208,7 @@ html,
   justify-content: center;
   gap: 9px;
   padding: 8px 4px;
-  color: #d9d5cc;
+  color: var(--portal-geek-text);
   font-size: 13px;
   text-align: center;
 }
@@ -226,13 +224,13 @@ html,
   justify-content: space-between;
   gap: 10px;
   padding: 0 5px;
-  color: #aaa69d;
+  color: var(--portal-geek-text-muted);
   font-size: 11.5px;
 }
 
 .preview-note {
   margin-bottom: 7px;
-  color: #aaa69d;
+  color: var(--portal-geek-text-muted);
   font-size: 11.5px;
   line-height: 17px;
 }
@@ -246,9 +244,9 @@ html,
   justify-content: center;
   overflow: auto;
   padding: 10px;
-  border: 1px solid #3c3f41;
+  border: 1px solid var(--portal-geek-line-soft);
   border-radius: 4px;
-  background: #171717;
+  background: var(--portal-geek-canvas);
 }
 
 .image-preview {
@@ -265,59 +263,6 @@ html,
   white-space: pre;
   overflow-wrap: normal;
   word-break: normal;
-}
-
-.code-preview .token.comment,
-.code-preview .token.prolog,
-.code-preview .token.doctype,
-.code-preview .token.cdata {
-  color: #8f927f;
-}
-
-.code-preview .token.punctuation {
-  color: #bdb8ad;
-}
-
-.code-preview .token.property,
-.code-preview .token.tag,
-.code-preview .token.boolean,
-.code-preview .token.number,
-.code-preview .token.constant,
-.code-preview .token.symbol {
-  color: #c99f80;
-}
-
-.code-preview .token.selector,
-.code-preview .token.attr-name,
-.code-preview .token.string,
-.code-preview .token.char,
-.code-preview .token.builtin {
-  color: #a8bd8f;
-}
-
-.code-preview .token.operator,
-.code-preview .token.entity,
-.code-preview .token.url,
-.code-preview .language-css .token.string,
-.code-preview .style .token.string {
-  color: #c8bda9;
-}
-
-.code-preview .token.atrule,
-.code-preview .token.attr-value,
-.code-preview .token.keyword {
-  color: #d6a477;
-}
-
-.code-preview .token.function,
-.code-preview .token.class-name {
-  color: #d5b47a;
-}
-
-.code-preview .token.regex,
-.code-preview .token.important,
-.code-preview .token.variable {
-  color: #d07878;
 }
 
 /* Ant Design 控件基础覆盖：统一图标与文字对齐，减少组件默认阴影。 */
@@ -344,60 +289,6 @@ html,
 .ant-btn > .app-icon,
 .ant-btn > span {
   line-height: 1.2;
-}
-
-/* 主按钮、危险按钮和焦点环使用 Portal 强调色，保持键盘可访问性。 */
-.ant-btn-primary:not(:disabled) {
-  border-color: #f0aa90 !important;
-  border-color: lab(73.5% 30 30) !important;
-  background: #eb9070 !important;
-  background: lab(68.9646% 33.16 32.3692) !important;
-  color: #ffffff !important;
-  font-weight: 650;
-}
-
-.ant-btn-primary:not(:disabled):hover {
-  border-color: #f6b79b !important;
-  background: #f0a184 !important;
-  color: #ffffff !important;
-}
-
-.ant-btn-primary:not(:disabled):active {
-  border-color: #d27c60 !important;
-  background: #d27c60 !important;
-  color: #ffffff !important;
-}
-
-.ant-btn-primary:disabled {
-  border-color: #48443e !important;
-  background: #403c35 !important;
-  color: #99958d;
-}
-
-.ant-btn-dangerous:not(:disabled) {
-  border-color: #a76565 !important;
-  background: #824949 !important;
-  color: #ffffff !important;
-}
-
-.ant-btn-dangerous:not(:disabled):hover {
-  border-color: #bd7a7a !important;
-  background: #995b5b !important;
-  color: #ffffff !important;
-}
-
-.ant-btn-dangerous:not(:disabled):active {
-  border-color: #945252 !important;
-  background: #713b3b !important;
-  color: #ffffff !important;
-}
-
-.ant-btn:focus-visible,
-.ant-input:focus,
-.ant-input-affix-wrapper-focused {
-  outline: 2px solid rgba(235, 144, 112, 0.32);
-  outline-offset: 1px;
-  box-shadow: none !important;
 }
 
 .ant-input,
@@ -433,7 +324,7 @@ html,
   box-sizing: border-box;
   border: 0;
   border-radius: 0;
-  background: #1f1f1f;
+  background: var(--portal-geek-canvas);
 }
 
 /* 文件区按自身宽度压缩按钮标签，不跟随整个窗口宽度挤压路径输入。 */
@@ -524,10 +415,10 @@ html,
   min-width: 32px;
   height: 32px;
   padding: 0;
-  border-color: #3c3f41;
+  border-color: var(--portal-geek-line-soft);
   border-radius: 5px;
-  background: #2b2b2b;
-  color: #e8e5de;
+  background: var(--portal-geek-surface-2);
+  color: var(--portal-geek-text);
 }
 
 .remote-path-bar {
@@ -537,22 +428,21 @@ html,
   min-width: 0;
   height: 32px;
   overflow: hidden;
-  border: 1px solid #3c3f41;
+  border: 1px solid var(--portal-geek-line-soft);
   border-radius: 5px;
-  background: #2b2b2b;
+  background: var(--portal-geek-surface-2);
   transition: border-color 160ms ease, box-shadow 160ms ease;
 }
 
 .remote-path-bar:focus-within {
-  border-color: #b18c68;
-  box-shadow: 0 0 0 1px rgba(177, 140, 104, 0.16);
+  border-color: var(--portal-geek-primary);
+  box-shadow: 0 0 0 1px var(--portal-geek-primary);
 }
 
 .remote-path-icon {
   flex: 0 0 auto;
   margin-left: 10px;
-  color: #eb9070;
-  color: lab(68.9646% 33.16 32.3692);
+  color: var(--portal-geek-primary);
   font-size: 15px;
 }
 
@@ -562,7 +452,7 @@ html,
   height: 30px;
   padding: 3px 8px;
   background: transparent;
-  color: #e8e5de;
+  color: var(--portal-geek-text);
   font-size: 13px;
 }
 
@@ -580,9 +470,9 @@ html,
   min-width: 31px;
   height: 30px;
   padding: 0;
-  border-left: 1px solid #3c3f41;
+  border-left: 1px solid var(--portal-geek-line-soft);
   border-radius: 0;
-  color: #e8e5de;
+  color: var(--portal-geek-text);
 }
 
 /* 当前连接摘要和远程操作按钮保持同一行，操作区不参与摘要文本收缩。 */
@@ -594,9 +484,9 @@ html,
   min-height: 35px;
   margin-bottom: 8px;
   padding: 3px 6px 3px 10px;
-  border: 1px solid #3c3f41;
+  border: 1px solid var(--portal-geek-line-soft);
   border-radius: 5px;
-  background: #252526;
+  background: var(--portal-geek-surface-2);
 }
 
 .connection-summary {
@@ -619,7 +509,7 @@ html,
   align-self: center;
   box-sizing: border-box;
   border-radius: 50%;
-  background: #7ea886;
+  background: var(--portal-geek-success);
 }
 
 .connection-name {
@@ -627,7 +517,7 @@ html,
   min-width: 0;
   max-width: 180px;
   overflow: hidden;
-  color: #e8e5de;
+  color: var(--portal-geek-text);
   font-size: 13px;
   font-weight: 600;
   text-overflow: ellipsis;
@@ -637,7 +527,7 @@ html,
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
-  color: #b8b4ab;
+  color: var(--portal-geek-text-muted);
   font-size: 12px;
   text-overflow: ellipsis;
 }
@@ -648,15 +538,15 @@ html,
   min-height: 0;
   overflow-x: hidden;
   overflow-y: hidden;
-  border: 1px solid #3c3f41;
+  border: 1px solid var(--portal-geek-line-soft);
   border-radius: 5px;
-  background: #171717;
+  background: var(--portal-geek-canvas);
 }
 
 .file-list-shell.is-upload-drop-target {
-  border-color: #b47b58;
-  background: #201e1b;
-  box-shadow: inset 0 0 0 1px rgba(192, 138, 102, 0.26);
+  border-color: var(--portal-geek-primary);
+  background: var(--portal-geek-surface-0);
+  box-shadow: inset 0 0 0 1px var(--portal-geek-primary);
 }
 
 .file-list-alert {
@@ -669,7 +559,7 @@ html,
   justify-content: center;
   min-height: 128px;
   gap: 8px;
-  color: #c0bcb4;
+  color: var(--portal-geek-text-muted);
   font-size: 12.5px;
 }
 
@@ -684,26 +574,25 @@ html,
   min-height: 42px;
   padding: 6px 9px !important;
   align-items: center;
-  border-block-end: 1px solid #2b2b2b !important;
+  border-block-end: 1px solid var(--portal-geek-surface-2) !important;
   transition: background-color 120ms ease;
 }
 
 .file-item-row:hover .file-list-item,
 .file-item-row:focus-visible .file-list-item {
-  background: #252526;
+  background: var(--portal-geek-surface-2);
 }
 
 .file-item-row.is-selected .file-list-item,
 .file-item-row.is-selected:hover .file-list-item {
-  background: #38312c;
-  box-shadow: inset 2px 0 0 #eb9070;
-  box-shadow: inset 2px 0 0 lab(68.9646% 33.16 32.3692);
+  background: var(--portal-geek-selection);
+  box-shadow: inset 2px 0 0 var(--portal-geek-primary);
 }
 
 .file-item-row.is-selected .file-item-name,
 .file-item-row.is-selected .file-item-size,
 .file-item-row.is-selected .file-item-modified-time {
-  color: #f0ede6;
+  color: var(--portal-geek-text);
 }
 
 /* 批量操作浮动条脱离列表流，固定在列表底部并避免遮挡主要工具栏。 */
@@ -717,16 +606,16 @@ html,
   gap: 11px;
   min-height: 42px;
   padding: 6px 8px 6px 14px;
-  border: 1px solid #51483f;
+  border: 1px solid var(--portal-geek-line-soft);
   border-radius: 999px;
-  background: rgba(37, 35, 33, 0.96);
+  background: var(--portal-geek-surface-2);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
-  color: #e8e5de;
+  color: var(--portal-geek-text);
   transform: translateX(-50%);
 }
 
 .selection-count {
-  color: #d8d3c9;
+  color: var(--portal-geek-text-muted);
   font-size: 12.5px;
   white-space: nowrap;
 }
@@ -780,13 +669,13 @@ html,
   flex: 0 0 23px;
   width: 23px;
   height: 23px;
-  color: #d0cdc5;
+  color: var(--portal-geek-text-muted);
   font-size: 17px;
 }
 
 .file-type-icon.is-directory,
 .file-item-name.is-directory {
-  color: #b69a6d;
+  color: var(--portal-geek-warning);
 }
 
 .file-type-icon.is-directory {
@@ -795,82 +684,82 @@ html,
 
 .file-type-icon.is-image,
 .upload-picker-item-icon.is-image {
-  color: #a6ad86;
+  color: var(--portal-geek-success);
 }
 
 .file-type-icon.is-json,
 .upload-picker-item-icon.is-json {
-  color: #c4a26d;
+  color: var(--portal-geek-warning);
 }
 
 .file-type-icon.is-style,
 .upload-picker-item-icon.is-style {
-  color: #b59782;
+  color: #e18c71;
 }
 
 .file-type-icon.is-javascript,
 .upload-picker-item-icon.is-javascript {
-  color: #d0a16e;
+  color: var(--portal-geek-warning);
 }
 
 .file-type-icon.is-typescript,
 .upload-picker-item-icon.is-typescript {
-  color: #8ea6ad;
+  color: var(--portal-geek-link);
 }
 
 .file-type-icon.is-markup,
 .upload-picker-item-icon.is-markup {
-  color: #9aafa5;
+  color: var(--portal-geek-success);
 }
 
 .file-type-icon.is-code,
 .upload-picker-item-icon.is-code {
-  color: #a69eaf;
+  color: #a894f6;
 }
 
 .file-type-icon.is-data,
 .upload-picker-item-icon.is-data {
-  color: #9ca78a;
+  color: var(--portal-geek-success);
 }
 
 .file-type-icon.is-document,
 .upload-picker-item-icon.is-document {
-  color: #b4a99a;
+  color: var(--portal-geek-text-muted);
 }
 
 .file-type-icon.is-database,
 .upload-picker-item-icon.is-database {
-  color: #8fa6a0;
+  color: #6aaea6;
 }
 
 .file-type-icon.is-archive,
 .upload-picker-item-icon.is-archive {
-  color: #a99d8b;
+  color: var(--portal-geek-warning);
 }
 
 .file-type-icon.is-java,
 .upload-picker-item-icon.is-java {
-  color: #c58e69;
+  color: #e18c71;
 }
 
 .file-type-icon.is-pdf,
 .upload-picker-item-icon.is-pdf {
-  color: #c08078;
+  color: var(--portal-geek-danger);
 }
 
 .file-type-icon.is-media,
 .upload-picker-item-icon.is-media {
-  color: #a4869c;
+  color: #a894f6;
 }
 
 .file-type-icon.is-audio,
 .upload-picker-item-icon.is-audio {
-  color: #b08e79;
+  color: #e18c71;
 }
 
 .file-type-icon.is-font,
 .upload-picker-item-icon.is-font {
-  color: #9d9f88;
+  color: var(--portal-geek-warning);
 }
 
 .file-item-name {
@@ -879,7 +768,7 @@ html,
   min-height: 28px;
   transform: translateY(2px);
   overflow: hidden;
-  color: #e8e5de;
+  color: var(--portal-geek-text);
   font-size: 13px;
   line-height: 1.35;
   text-overflow: ellipsis;
@@ -909,7 +798,7 @@ html,
   max-width: 100%;
   height: 16px;
   overflow: hidden;
-  color: #8f8c86;
+  color: var(--portal-geek-text-dim);
   font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC", sans-serif;
   font-size: 11px;
   line-height: 16px;
@@ -951,7 +840,7 @@ html,
   justify-content: flex-end;
   min-height: 28px;
   min-width: 72px;
-  color: #b8b4ab;
+  color: var(--portal-geek-text-muted);
   font-size: 11.5px;
   text-align: right;
 }
@@ -985,13 +874,13 @@ html,
 }
 
 .directory-size-partial {
-  color: #d0b37f;
+  color: var(--portal-geek-warning);
   cursor: help;
   white-space: nowrap;
 }
 
 .directory-size-pending {
-  color: #8f8c86;
+  color: var(--portal-geek-text-dim);
   white-space: nowrap;
 }
 
@@ -1014,16 +903,16 @@ html,
 
 .upload-drop-zone.ant-upload-drag {
   overflow: hidden;
-  border: 1px dashed #5a554b;
+  border: 1px dashed var(--portal-geek-line-strong);
   border-radius: 5px;
-  background: #1d1d1d;
+  background: var(--portal-geek-canvas);
   transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 
 .upload-drop-zone.ant-upload-drag:hover,
 .upload-drop-zone.ant-upload-drag.is-dragging {
-  border-color: #b47b58;
-  background: #24211e;
+  border-color: var(--portal-geek-primary);
+  background: var(--portal-geek-surface-0);
 }
 
 .upload-drop-zone .ant-upload {
@@ -1038,21 +927,21 @@ html,
   justify-content: center;
   gap: 4px;
   padding: 13px 11px;
-  color: #ddd8cf;
+  color: var(--portal-geek-text);
   font-size: 13px;
 }
 
 .upload-drop-content small {
-  color: #aaa69d;
+  color: var(--portal-geek-text-muted);
   font-size: 11.5px;
 }
 
 .upload-drop-content .upload-drop-empty {
-  color: #c9c3b9;
+  color: var(--portal-geek-text);
 }
 
 .upload-drop-icon {
-  color: #c08a66;
+  color: var(--portal-geek-primary);
   font-size: 22px;
 }
 
@@ -1062,13 +951,13 @@ html,
   align-items: center;
   justify-content: center;
   gap: 6px;
-  border-bottom: 1px solid #3c3f41;
-  color: #c9c3b9;
+  border-bottom: 1px solid var(--portal-geek-line-soft);
+  color: var(--portal-geek-text);
   font-size: 12px;
 }
 
 .upload-drop-hint-icon {
-  color: #c08a66;
+  color: var(--portal-geek-primary);
   font-size: 16px;
 }
 
@@ -1077,7 +966,7 @@ html,
   overflow-x: hidden;
   overflow-y: auto;
   scrollbar-gutter: stable;
-  background: #1d1d1d;
+  background: var(--portal-geek-canvas);
 }
 
 .upload-picker-list .ant-list-item {
@@ -1112,24 +1001,24 @@ html,
 
 .upload-picker-list .ant-list-item-meta-title {
   margin-bottom: 1px;
-  color: #e8e5de;
+  color: var(--portal-geek-text);
   font-size: 13px;
 }
 
 .upload-picker-list .ant-list-item-meta-description {
-  color: #aaa69d;
+  color: var(--portal-geek-text-muted);
   font-size: 11.5px;
 }
 
 .upload-picker-item-icon {
   width: 23px;
   height: 23px;
-  color: #d0cdc5;
+  color: var(--portal-geek-text-muted);
   font-size: 17px;
 }
 
 .upload-picker-item-icon.is-directory {
-  color: #b69a6d;
+  color: var(--portal-geek-warning);
 }
 
 /* 独立终端窗口占满自己的 WebView，让终端内容获得最大的可用高度。 */
@@ -1143,8 +1032,8 @@ html,
   box-sizing: border-box;
   padding: 10px 12px 8px;
   overflow: hidden;
-  background: #1f1f1f;
-  color: #e8e5de;
+  background: var(--portal-geek-canvas);
+  color: var(--portal-geek-text);
 }
 
 .terminal-window-shell .terminal-view {
@@ -1179,7 +1068,7 @@ html,
   align-items: center;
   gap: 7px;
   margin-bottom: 9px;
-  color: #bdb8ae;
+  color: var(--portal-geek-text-muted);
   font-size: 11.5px;
 }
 
@@ -1187,7 +1076,7 @@ html,
   flex: 0 0 auto;
   width: 15px;
   height: 15px;
-  color: #c08a66;
+  color: var(--portal-geek-primary);
 }
 
 .terminal-connection-meta span {
@@ -1202,20 +1091,20 @@ html,
   align-items: center;
   gap: 5px;
   margin-left: auto;
-  color: #aaa69d;
+  color: var(--portal-geek-text-muted);
   font-size: 11px;
 }
 
 .terminal-status.is-connected {
-  color: #8fae91;
+  color: var(--portal-geek-success);
 }
 
 .terminal-status.is-error {
-  color: #d18a82;
+  color: var(--portal-geek-danger);
 }
 
 .terminal-status .ant-spin-dot-item {
-  background-color: #c08a66;
+  background-color: var(--portal-geek-primary);
 }
 
 /* xterm 容器必须有稳定的最小高度；ResizeObserver 会据此计算 PTY 行列数。 */
@@ -1227,7 +1116,7 @@ html,
   box-sizing: border-box;
   padding: 8px;
   overflow: hidden;
-  border: 1px solid #45474d;
+  border: 1px solid var(--portal-geek-line-soft);
   border-radius: 5px;
   background: var(--terminal-background, #1e1e2e);
 }
@@ -1248,7 +1137,7 @@ html,
 
 .terminal-emulator .xterm-viewport {
   background: transparent !important;
-  scrollbar-color: #424549 transparent;
+  scrollbar-color: var(--portal-geek-line-strong) transparent;
   scrollbar-width: thin;
 }
 
@@ -1352,7 +1241,7 @@ html,
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  color: #817d75;
+  color: var(--portal-geek-text-dim);
   font-size: 11px;
 }
 
@@ -1366,13 +1255,13 @@ html,
 .terminal-close-button.ant-btn {
   height: 25px;
   padding-inline: 6px;
-  color: #aaa69d;
+  color: var(--portal-geek-text-muted);
   font-size: 11px;
 }
 
 .terminal-close-button.ant-btn:hover {
-  color: #d18a82;
-  background: rgba(209, 138, 130, 0.1);
+  color: var(--portal-geek-danger);
+  background: #56272b;
 }
 
 @media (max-width: 560px) {
@@ -1396,7 +1285,7 @@ html,
 .about-modal .ant-modal-footer {
   margin-top: 15px;
   padding-top: 12px;
-  border-top: 1px solid #3c3f41;
+  border-top: 1px solid var(--portal-geek-line-soft);
   text-align: center;
 }
 
@@ -1428,7 +1317,7 @@ html,
 
 .about-title {
   margin: 0 0 4px;
-  color: #f0ede6;
+  color: var(--portal-geek-text);
   font-size: 24px;
   font-weight: 600;
   line-height: 1.25;
@@ -1436,14 +1325,14 @@ html,
 
 .about-description {
   margin: 0;
-  color: #c5c0b6;
+  color: var(--portal-geek-text-muted);
   font-size: 12px;
   line-height: 19px;
 }
 
 .about-summary {
   margin: 0;
-  color: #c5c0b6;
+  color: var(--portal-geek-text-muted);
   font-size: 12px;
   line-height: 19px;
 }
@@ -1457,9 +1346,9 @@ html,
   gap: 8px;
   margin: 0;
   padding: 12px 0;
-  border-top: 1px solid #3c3f41;
-  border-bottom: 1px solid #3c3f41;
-  color: #aaa69d;
+  border-top: 1px solid var(--portal-geek-line-soft);
+  border-bottom: 1px solid var(--portal-geek-line-soft);
+  color: var(--portal-geek-text-muted);
   font-size: 12px;
   line-height: 17px;
 }
@@ -1474,18 +1363,18 @@ html,
 
 .about-meta-item + .about-meta-item {
   padding-left: 8px;
-  border-left: 1px solid #3c3f41;
+  border-left: 1px solid var(--portal-geek-line-soft);
 }
 
 .about-meta-item span {
-  color: #8f949d;
+  color: var(--portal-geek-text-muted);
   font-size: 10px;
   line-height: 15px;
 }
 
 .about-meta-item strong {
   overflow: hidden;
-  color: #e8e5de;
+  color: var(--portal-geek-text);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 12px;
   font-weight: 600;
@@ -1502,23 +1391,23 @@ html,
   justify-content: flex-start;
   gap: 9px;
   padding: 9px 10px;
-  border: 1px solid #3c3f41;
+  border: 1px solid var(--portal-geek-line-soft);
   border-radius: 6px;
-  background: #1f2022;
-  color: #e8e5de;
+  background: var(--portal-geek-canvas);
+  color: var(--portal-geek-text);
   text-align: left;
 }
 
 .about-repository.ant-btn:hover,
 .about-repository.ant-btn:focus-visible {
-  border-color: rgba(235, 144, 112, 0.6);
-  background: #292426;
-  color: #f0ede6;
+  border-color: var(--portal-geek-primary);
+  background: var(--portal-geek-selection);
+  color: var(--portal-geek-text);
 }
 
 .about-repository .app-icon {
   flex: 0 0 auto;
-  color: #eb9070;
+  color: var(--portal-geek-primary);
 }
 
 .about-repository-copy {
@@ -1529,14 +1418,14 @@ html,
 }
 
 .about-repository-label {
-  color: #c5c0b6;
+  color: var(--portal-geek-text-muted);
   font-size: 11px;
   line-height: 16px;
 }
 
 .about-repository-url {
   overflow: hidden;
-  color: #8f949d;
+  color: var(--portal-geek-text-muted);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 11px;
   line-height: 16px;
@@ -1548,7 +1437,7 @@ html,
 .update-modal .ant-modal-footer {
   margin-top: 15px;
   padding-top: 12px;
-  border-top: 1px solid #3c3f41;
+  border-top: 1px solid var(--portal-geek-line-soft);
 }
 
 .update-available-content {
@@ -1566,12 +1455,12 @@ html,
 
 .update-available-icon {
   flex: 0 0 auto;
-  color: #eb9070;
+  color: var(--portal-geek-primary);
 }
 
 .update-available-title {
   margin: 0;
-  color: #f0ede6;
+  color: var(--portal-geek-text);
   font-size: 18px;
   font-weight: 600;
   line-height: 24px;
@@ -1579,7 +1468,7 @@ html,
 
 .update-available-summary {
   margin: 2px 0 0;
-  color: #aaa69d;
+  color: var(--portal-geek-text-muted);
   font-size: 12px;
   line-height: 18px;
 }
@@ -1596,24 +1485,24 @@ html,
   flex-direction: column;
   gap: 3px;
   padding: 9px 10px;
-  border: 1px solid #3c3f41;
+  border: 1px solid var(--portal-geek-line-soft);
   border-radius: 6px;
-  background: #1f2022;
+  background: var(--portal-geek-canvas);
 }
 
 .update-available-version-new {
-  border-color: rgba(235, 144, 112, 0.52);
+  border-color: var(--portal-geek-primary);
 }
 
 .update-available-version-label {
-  color: #aaa69d;
+  color: var(--portal-geek-text-muted);
   font-size: 11px;
   line-height: 16px;
 }
 
 .update-available-version strong {
   overflow: hidden;
-  color: #e8e5de;
+  color: var(--portal-geek-text);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 13px;
   font-weight: 600;
@@ -1624,14 +1513,14 @@ html,
 
 .update-available-note {
   margin: 0;
-  color: #c5c0b6;
+  color: var(--portal-geek-text-muted);
   font-size: 12px;
   line-height: 19px;
 }
 
 .update-available-content .ant-checkbox-wrapper {
   align-self: flex-start;
-  color: #c5c0b6;
+  color: var(--portal-geek-text-muted);
   font-size: 12px;
 }
 
@@ -1649,7 +1538,7 @@ html,
   align-items: center;
   gap: 5px;
   height: auto;
-  color: #d6d1c8;
+  color: var(--portal-geek-text);
   font-size: 13px;
 }
 
@@ -1734,11 +1623,6 @@ html,
   line-height: 1.4;
 }
 
-.ant-popover {
-  border: 1px solid #3c3f41;
-  border-radius: 6px;
-}
-
 /* 隐藏滚动条但仍保持滚动功能；用于预览等需要保留滚动手势的区域。 */
 .hide-scrollbar {
   /*overflow-y: scroll; !* 启用垂直滚动 *!*/
@@ -1762,12 +1646,12 @@ html,
 }
 /* 滚动条滑块 */
 *::-webkit-scrollbar-thumb {
-  background: #424549;
+  background: var(--portal-geek-line-strong);
   border-radius: 20px;
 }
 /* 鼠标悬停在滚动条滑块上 */
 *::-webkit-scrollbar-thumb:hover {
-  background-color: #979797;
+  background-color: #73767c;
 }
 
 /* Ant Design Switch 和分页控件的尺寸覆盖，保持紧凑工具栏密度。 */
@@ -1813,7 +1697,7 @@ html,
   min-height: 0;
   overflow: hidden;
   box-sizing: border-box;
-  background: var(--portal-geek-canvas);
+  background: var(--portal-geek-surface-2);
   color: var(--portal-geek-text);
 }
 
@@ -1865,8 +1749,8 @@ html,
 }
 
 .server-workspace-shell .ant-splitter-bar .ant-splitter-bar-dragger::before {
-  background: var(--portal-geek-teal);
-  box-shadow: 0 0 6px rgba(103, 199, 209, 0.3);
+  background: var(--portal-geek-link);
+  box-shadow: 0 0 6px rgba(56, 113, 225, 0.3);
   transition: opacity 120ms ease-out;
 }
 
@@ -1880,7 +1764,7 @@ html,
 
 .server-workspace-shell .ant-splitter > .ant-splitter-bar .ant-splitter-bar-dragger:not(.ant-splitter-bar-dragger-disabled):hover::before,
 .server-workspace-shell .ant-splitter > .ant-splitter-bar .ant-splitter-bar-dragger.ant-splitter-bar-dragger-active::before {
-  background: var(--portal-geek-teal);
+  background: var(--portal-geek-link);
   opacity: 1;
 }
 
@@ -1947,21 +1831,6 @@ html,
   overflow: hidden;
 }
 
-.server-workspace-shell .server-terminal-card::after,
-.server-workspace-shell .server-monitor-card::after {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 17px;
-  height: 9px;
-  border-top: 1px solid var(--portal-geek-teal);
-  border-left: 1px solid var(--portal-geek-teal);
-  border-top-left-radius: 7px;
-  content: '';
-  opacity: .6;
-  pointer-events: none;
-}
-
 .server-terminal-controls { justify-content: flex-end; flex-wrap: wrap; row-gap: 2px; }
 .server-terminal-controls .terminal-theme-select { width: 132px; }
 .server-terminal-controls .ant-btn { padding-inline: 6px; height: 25px; font-size: 11px; }
@@ -1972,14 +1841,14 @@ html,
   flex: 0 0 auto;
   min-height: 34px;
   padding-inline: 10px;
-  border-bottom-color: rgba(127, 166, 164, 0.22);
+  border-bottom-color: var(--portal-geek-line-soft);
   min-width: 0;
   font-size: 12px;
 }
 
 .server-workspace-shell .server-terminal-card > .ant-card-body,
 .server-workspace-shell .server-monitor-card > .ant-card-body {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.018), transparent 100px);
+  background: var(--portal-geek-canvas);
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
@@ -2069,9 +1938,9 @@ html,
   border-radius: 5px;
   font-size: 10px;
   line-height: 16px;
-  color: #a8c5c2;
-  border: 1px solid rgba(127, 166, 164, 0.22);
-  background: rgba(127, 166, 164, 0.09);
+  color: var(--portal-geek-link);
+  border: 1px solid var(--portal-geek-line-soft);
+  background: var(--portal-geek-selection-muted);
 }
 
 .server-monitor-title,
@@ -2083,7 +1952,7 @@ html,
 }
 
 .server-monitor-title > .app-icon {
-  color: #7fa6a4;
+  color: var(--portal-geek-link);
 }
 
 .server-monitor-metrics {
@@ -2095,9 +1964,9 @@ html,
 .server-monitor-metric {
   min-width: 0;
   padding: 7px 9px 5px;
-  border: 1px solid rgba(127, 166, 164, 0.16);
+  border: 1px solid var(--portal-geek-line-soft);
   border-radius: 6px;
-  background: rgba(127, 166, 164, 0.045);
+  background: var(--portal-geek-surface-2);
 }
 
 .server-monitor-metric-heading {
@@ -2105,7 +1974,7 @@ html,
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  color: #a9adb6;
+  color: var(--portal-geek-text-muted);
   font-size: 11px;
 }
 
@@ -2118,7 +1987,7 @@ html,
 
 .server-monitor-metric-heading strong {
   flex: 0 0 auto;
-  color: #e6e8eb;
+  color: var(--portal-geek-text);
   font-size: 17px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -2161,7 +2030,7 @@ html,
   align-items: center;
   justify-content: center;
   gap: 8px;
-  color: #a9adb6;
+  color: var(--portal-geek-text-muted);
   font-size: 12px;
 }
 
@@ -2184,7 +2053,7 @@ html,
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  border: 1px solid rgba(127, 166, 164, 0.16);
+  border: 1px solid var(--portal-geek-line-soft);
   border-radius: 6px;
 }
 
@@ -2211,14 +2080,14 @@ html,
 
 .server-process-table-wrap .ant-table-thead > tr > th {
   padding-block: 5px;
-  color: #bfc9c6;
-  background: rgba(127, 166, 164, 0.06);
-  border-bottom-color: rgba(127, 166, 164, 0.18);
+  color: var(--portal-geek-text);
+  background: var(--portal-geek-surface-2);
+  border-bottom-color: var(--portal-geek-line-soft);
 }
 
 .server-process-table-wrap .ant-table-tbody > tr > td {
   padding-block: 5px;
-  border-bottom-color: rgba(255, 255, 255, 0.055);
+  border-bottom-color: var(--portal-geek-surface-2);
   font-size: 12px;
 }
 
@@ -2234,7 +2103,7 @@ html,
 }
 
 .server-process-pid {
-  color: #a9adb6;
+  color: var(--portal-geek-text-muted);
 }
 
 .server-monitor-alert .ant-alert-description {

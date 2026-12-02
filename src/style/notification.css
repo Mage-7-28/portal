@@ -13,7 +13,7 @@
 .notification-details summary {
   width: fit-content;
   cursor: pointer;
-  color: #67c7d1;
+  color: var(--portal-geek-link);
 }
 
 .notification-details pre {
@@ -37,7 +37,7 @@
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: #9aa4a6;
+  color: var(--portal-geek-text-muted);
   line-height: 0;
   appearance: none;
   outline: none;
@@ -53,7 +53,7 @@
 
 .notification-close:hover {
   background: rgb(255 255 255 / 7%);
-  color: #e5ecec;
+  color: var(--portal-geek-text);
 }
 
 .notification-close:active {
@@ -61,7 +61,7 @@
 }
 
 .notification-close:focus-visible {
-  outline: 1px solid #67c7d1;
+  outline: 1px solid var(--portal-geek-link);
   outline-offset: 2px;
 }
 
