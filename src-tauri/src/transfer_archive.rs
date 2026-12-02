@@ -196,17 +196,32 @@ pub(super) fn preflight(
 }
 
 /// 暂存区内只允许已知内部 ID；清理绝不执行递归 shell 删除或使用用户文件名。
-struct RemoteStage<'a> {
-    sftp: &'a ssh2::Sftp,
+struct RemoteStage<'a, 'b> {
+    context: &'a FileTransferContext<'b>,
     path: String,
     ids: Vec<String>,
 }
-impl Drop for RemoteStage<'_> {
+impl Drop for RemoteStage<'_, '_> {
     fn drop(&mut self) {
-        for id in &self.ids {
-            let _ = self.sftp.unlink(Path::new(&format!("{}/{id}", self.path)));
-        }
-        let _ = self.sftp.rmdir(Path::new(&self.path));
+        super::super::cleanup_upload_artifacts(self.context, |sftp| {
+            match sftp.lstat(Path::new(&self.path)) {
+                Err(error) if super::super::is_sftp_missing_path(&error) => return Ok(()),
+                Err(error) => return Err(SshError::FileOperationFailed(error.to_string())),
+                Ok(_) => {}
+            }
+            RemoteMutationPolicy
+                .validate_directory(sftp, Path::new(&self.path))
+                .map_err(SshError::FileOperationFailed)?;
+            for id in &self.ids {
+                match sftp.unlink(Path::new(&format!("{}/{id}", self.path))) {
+                    Ok(()) => {}
+                    Err(error) if super::super::is_sftp_missing_path(&error) => {}
+                    Err(error) => return Err(SshError::FileOperationFailed(error.to_string())),
+                }
+            }
+            sftp.rmdir(Path::new(&self.path))
+                .map_err(|error| SshError::FileOperationFailed(error.to_string()))
+        });
     }
 }
 
@@ -231,7 +246,7 @@ pub(super) fn upload(
             .mkdir(Path::new(&stage_path), 0o700)
             .map_err(|error| SshError::FileOperationFailed(error.to_string()))?;
         let stage = RemoteStage {
-            sftp: context.sftp,
+            context,
             path: stage_path,
             ids: files.iter().map(|file| file.item_id.clone()).collect(),
         };

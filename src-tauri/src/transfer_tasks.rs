@@ -52,6 +52,8 @@ struct WorkerRecord {
 }
 struct Record {
     snapshot: TaskSnapshot,
+    /// 排队取消可先发布终态，但协调器退出前仍须保留任务 ID，防止迟到闭包复用它。
+    finalized: bool,
     owner: String,
     host: String,
     cancel: bool,
@@ -133,6 +135,7 @@ impl TransferTasks {
             id.into(),
             Record {
                 snapshot: snapshot.clone(),
+                finalized: false,
                 owner: owner.into(),
                 host: host.into(),
                 cancel: false,
@@ -158,9 +161,12 @@ impl TransferTasks {
         {
             inner.cancel_overflowed_at = None;
         }
-        inner
-            .records
-            .retain(|_, r| !r.snapshot.terminal() || r.updated.elapsed() < TERMINAL_TTL);
+        inner.records.retain(|_, r| {
+            !r.finalized
+                || !r.workers.is_empty()
+                || !r.snapshot.terminal()
+                || r.updated.elapsed() < TERMINAL_TTL
+        });
         while inner
             .records
             .values()
@@ -171,11 +177,13 @@ impl TransferTasks {
             let oldest = inner
                 .records
                 .iter()
-                .filter(|(_, r)| r.snapshot.terminal())
+                .filter(|(_, r)| r.finalized && r.snapshot.terminal() && r.workers.is_empty())
                 .min_by_key(|(_, r)| r.updated)
                 .map(|(id, _)| id.clone());
             if let Some(id) = oldest {
                 inner.records.remove(&id);
+            } else {
+                break;
             }
         }
     }
@@ -534,7 +542,7 @@ impl TransferTasks {
         })
     }
     fn cancel_row(row: &mut Record) {
-        if row.snapshot.terminal() {
+        if row.snapshot.terminal() && row.workers.is_empty() {
             return;
         }
         if !row.cancel {
@@ -548,6 +556,15 @@ impl TransferTasks {
                     let _ = socket.shutdown(Shutdown::Both);
                 }
             }
+        }
+        // 尚未执行的任务没有临时资源，不必等待排在其他连接后面的协调器。
+        if row.snapshot.status == "queued" && row.workers.is_empty() {
+            row.snapshot.status = "cancelled".into();
+            row.snapshot.message = "传输已取消".into();
+            row.snapshot.error = Some(
+                serde_json::json!({"code":"TransferCancelled","message":"传输已取消","scope":"transfer"}),
+            );
+            row.updated = Instant::now();
         }
     }
     pub fn cancel(&self, owner: &str, id: &str) -> Option<TaskSnapshot> {
@@ -582,6 +599,18 @@ impl TransferTasks {
             }
         }
         self.wake.notify_all();
+    }
+
+    /// 调用方先阻止新任务并取消匹配项；终态和全部 worker 资源释放后才允许关闭连接。
+    pub fn wait_for_cleanup(&self, owner: Option<&str>, connection: Option<&str>) {
+        let mut inner = self.inner.lock().unwrap();
+        while inner.records.values().any(|row| {
+            owner.is_none_or(|value| value == row.owner)
+                && connection.is_none_or(|value| value == row.snapshot.id)
+                && (!row.snapshot.terminal() || !row.workers.is_empty())
+        }) {
+            inner = self.wake.wait(inner).unwrap();
+        }
     }
     /// 看门狗只中断独占文件任务的 socket，不中断浏览和终端连接。
     pub fn expire_stalled(&self) {
@@ -621,8 +650,14 @@ impl TransferTasks {
         let mut inner = self.inner.lock().unwrap();
         let row = inner.records.get_mut(id)?;
         if row.snapshot.terminal() {
+            if !row.finalized {
+                row.finalized = true;
+                row.updated = Instant::now();
+                self.wake.notify_all();
+            }
             return Some(row.snapshot.clone());
         }
+        row.finalized = true;
         match result {
             Ok(message) => {
                 let partial = row.snapshot.result.as_ref().is_some_and(|result| {
@@ -1482,5 +1517,101 @@ mod tests {
         assert!(!tasks.cancelled("b"));
         tasks.cancel_matching(None, Some("other-connection"));
         assert!(tasks.cancelled("b"));
+    }
+
+    #[test]
+    fn cancelling_queued_tasks_finishes_without_waiting_for_a_coordinator() {
+        let tasks = Arc::new(TransferTasks::default());
+        register(&tasks, "queued");
+        tasks.cancel_matching(None, Some("connection"));
+        tasks.running("queued");
+        let snapshot = tasks.snapshots("window", &["queued".into()]).remove(0);
+        assert_eq!(snapshot.status, "cancelled");
+        assert!(tasks.acquire_worker("queued", "late-worker").is_err());
+    }
+
+    #[test]
+    fn cleanup_waits_only_for_matching_tasks_and_their_released_workers() {
+        let tasks = Arc::new(TransferTasks::default());
+        register(&tasks, "closing");
+        tasks
+            .register("other", "unrelated", "other-connection", 1, "other-host")
+            .unwrap();
+        let closing = tasks.acquire("closing").unwrap();
+        let unrelated = tasks.acquire("unrelated").unwrap();
+        tasks.cancel_matching(Some("window"), Some("connection"));
+        let waiting = tasks.clone();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            waiting.wait_for_cleanup(Some("window"), Some("connection"));
+            sender.send(()).unwrap();
+        });
+        tasks.finish(
+            "closing",
+            Err(serde_json::json!({"code":"TransferCancelled"})),
+        );
+        let waited_for_worker = receiver.recv_timeout(Duration::from_millis(30)).is_err();
+        drop(closing);
+        let ignored_unrelated = receiver.recv_timeout(Duration::from_secs(1)).is_ok();
+        drop(unrelated);
+        tasks.finish("unrelated", Ok("完成".into()));
+        thread.join().unwrap();
+        assert!(waited_for_worker);
+        assert!(ignored_unrelated);
+        assert!(!tasks.cancelled("unrelated"));
+    }
+
+    #[test]
+    fn queued_cancelled_ids_stay_reserved_until_the_coordinator_finishes() {
+        let tasks = TransferTasks::default();
+        register(&tasks, "queued");
+        tasks.cancel("window", "queued");
+        tasks
+            .inner
+            .lock()
+            .unwrap()
+            .records
+            .get_mut("queued")
+            .unwrap()
+            .updated = Instant::now() - TERMINAL_TTL;
+        assert_eq!(tasks.snapshots("window", &["queued".into()]).len(), 1);
+        assert!(tasks
+            .register("window", "queued", "connection", 1, "host:22")
+            .is_err());
+        tasks.finish(
+            "queued",
+            Err(serde_json::json!({"code":"TransferCancelled"})),
+        );
+        tasks
+            .inner
+            .lock()
+            .unwrap()
+            .records
+            .get_mut("queued")
+            .unwrap()
+            .updated = Instant::now() - TERMINAL_TTL;
+        assert!(tasks.snapshots("window", &["queued".into()]).is_empty());
+    }
+
+    #[test]
+    fn cancellation_stops_workers_even_if_the_coordinator_published_a_result() {
+        let tasks = Arc::new(TransferTasks::default());
+        register(&tasks, "finished");
+        let worker = tasks.acquire_worker("finished", "w0").unwrap();
+        tasks.running("finished");
+        let (socket, mut peer) = tcp_pair();
+        assert!(tasks.attach_worker_socket("finished", "w0", socket));
+        tasks.finish(
+            "finished",
+            Err(serde_json::json!({"code":"TaskStartFailed"})),
+        );
+        tasks.cancel_matching(None, Some("connection"));
+        let cancelled = tasks.cancelled_worker("finished", "w0");
+        peer.set_read_timeout(Some(Duration::from_millis(100)))
+            .unwrap();
+        let stopped = matches!(peer.read(&mut [0]), Ok(0));
+        drop(worker);
+        assert!(cancelled);
+        assert!(stopped);
     }
 }

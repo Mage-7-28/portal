@@ -37,29 +37,23 @@ const closeOwnedWindowGracefully = async (targetWindow) => {
   let resolveDestroyed
   let unlistenDestroyed
   let timeoutId
-  let destroyed
 
   try {
-    destroyed = new Promise(resolve => {
+    const destroyed = new Promise(resolve => {
       resolveDestroyed = resolve
     })
     unlistenDestroyed = await targetWindow.once('tauri://destroyed', () => resolveDestroyed(true))
-  } catch {
-    destroyed = undefined
-  }
-
-  try {
     const timeout = new Promise(resolve => {
       timeoutId = window.setTimeout(() => resolve(false), 12_000)
     })
     if (isWorkspace) {
-      await targetWindow.emitTo(targetWindow.label, SERVER_WORKSPACE_CLOSE_EVENT).catch(() => undefined)
+      await targetWindow.emitTo(targetWindow.label, SERVER_WORKSPACE_CLOSE_EVENT)
     } else {
-      await targetWindow.close().catch(() => undefined)
+      await targetWindow.close()
     }
-    const didDestroy = await Promise.race([ destroyed || timeout, timeout ])
-    // 初始化未完成或 WebView 无响应时也不能让已确认的退出/删除卡住。
-    if (!didDestroy && isWorkspace) await targetWindow.destroy().catch(() => undefined)
+    const didDestroy = await Promise.race([ destroyed, timeout ])
+    // 清理尚未结束时保留窗口，让退出调用方可以报告失败并重试。
+    if (!didDestroy) throw new Error('工作窗口尚未完成传输清理，请稍后重试')
   } finally {
     if (timeoutId !== undefined) window.clearTimeout(timeoutId)
     unlistenDestroyed?.()
@@ -272,6 +266,6 @@ export const closeServerWorkspaceWindows = async () => {
   const windows = await WebviewWindow.getAll()
   const ownedWindows = windows.filter(window => isTerminalWindowLabel(window.label)
     || window.label.startsWith(SERVER_WORKSPACE_WINDOW_PREFIX))
-  await Promise.allSettled(ownedWindows.map(closeOwnedWindowGracefully))
+  await Promise.all(ownedWindows.map(closeOwnedWindowGracefully))
   return ownedWindows.length > 0
 }

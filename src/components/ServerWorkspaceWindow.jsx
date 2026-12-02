@@ -11,6 +11,7 @@ import { confirm } from '@tauri-apps/plugin-dialog'
 import { AntdThemeConfig } from '../theme/antdTheme.js'
 import { useStoreValue } from '../utils/storeUtils.js'
 import { normalizeError, StoreKeys } from '../utils/constants.js'
+import { notification } from '../utils/notificationUtils.js'
 import { formatServerWorkspaceTitle, SERVER_WORKSPACE_CLOSE_EVENT, SERVER_WORKSPACE_PROFILE_EVENT } from '../utils/serverWorkspace.js'
 import { normalizeTerminalFontSize, normalizeWorkspaceLayout, shouldRevealWorkspace } from '../utils/workspacePreferences.js'
 import useKeyboardShortcuts from '../utils/useKeyboardShortcuts.js'
@@ -94,32 +95,15 @@ const ServerWorkspaceWindow = ({ connectionId, connection }) => {
   const closeWindow = useCallback(async () => {
     if (closingRef.current) return
     closingRef.current = true
-    const disconnectRequest = Promise.resolve()
-      .then(() => Promise.allSettled([
-        terminalCloseRef.current?.(),
-        sessionDisconnectRef.current
-          ? sessionDisconnectRef.current()
-          : sftpManager.disconnect(connectionId)
-      ]))
-      .catch(error => {
-        console.warn('关闭服务器工作区时释放 SSH 会话失败：', normalizeError(error))
-      })
-    let timeoutId
     try {
-      await Promise.race([
-        disconnectRequest,
-        new Promise(resolve => {
-          timeoutId = window.setTimeout(resolve, 1200)
-        })
-      ])
-    } finally {
-      if (timeoutId !== undefined) window.clearTimeout(timeoutId)
-    }
-    try {
+      await (sessionDisconnectRef.current
+        ? sessionDisconnectRef.current()
+        : sftpManager.disconnect(connectionId))
+      await terminalCloseRef.current?.()
       await currentWindow.current?.destroy()
     } catch (error) {
       closingRef.current = false
-      console.error('关闭服务器工作窗口失败：', normalizeError(error))
+      void notification.error('关闭服务器工作窗口失败', normalizeError(error), { delivery: 'in-app' })
     }
   }, [connectionId])
 
@@ -129,7 +113,7 @@ const ServerWorkspaceWindow = ({ connectionId, connection }) => {
     try {
       const profile = connectionProfileRef.current
       const confirmed = await confirm(
-        `确定关闭 ${ profile?.username || '用户' }@${ profile?.host || '当前服务器' } 的工作窗口吗？\n\n关闭后将断开 SSH/SFTP 和远程终端，正在进行的文件传输也会中断。`,
+        `确定关闭 ${ profile?.username || '用户' }@${ profile?.host || '当前服务器' } 的工作窗口吗？\n\n将先取消正在进行的文件传输并清理临时文件，再断开连接和关闭窗口。`,
         { title: '关闭服务器工作窗口', kind: 'warning', okLabel: '断开并关闭', cancelLabel: '保留连接' }
       )
       if (confirmed) await closeWindow()

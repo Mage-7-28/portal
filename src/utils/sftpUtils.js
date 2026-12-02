@@ -570,7 +570,7 @@ class SftpManager {
    *
    * @param {string} connectionId - 要断开的连接 ID。
    * @returns {Promise<boolean>} 无论连接是否存在，清理完成后均返回 true。
-   * @throws {Error} 当 Rust 端主动断开会话失败时抛出；本地清理仍会执行。
+   * @throws {Error} 当原生断开或传输清理失败时抛出，保留本地连接状态供重试。
    */
   async disconnect(connectionId) {
     const pendingDisconnect = this.pendingDisconnects.get(connectionId)
@@ -579,17 +579,14 @@ class SftpManager {
     const info = this.connections.get(connectionId)
 
     const operation = (async () => {
-      try {
-        await invoke('disconnect_ssh', { id: connectionId })
-      } finally {
-        if (info) {
-          info.status = SftpConnectionStatus.DISCONNECTED
-          info.lastError = null
-        }
-        this.cancelDirectorySizeRequests(connectionId, '连接已断开')
-        this.invalidateDirectorySizeCache(connectionId)
-        this.pumpDirectorySizeQueue()
+      await invoke('disconnect_ssh', { id: connectionId })
+      if (info) {
+        info.status = SftpConnectionStatus.DISCONNECTED
+        info.lastError = null
       }
+      this.cancelDirectorySizeRequests(connectionId, '连接已断开')
+      this.invalidateDirectorySizeCache(connectionId)
+      this.pumpDirectorySizeQueue()
       return true
     })()
     this.pendingDisconnects.set(connectionId, operation)
@@ -1531,6 +1528,7 @@ class SftpManager {
    */
   requireConnected(connectionId) {
     const info = this.requireConnection(connectionId)
+    if (this.pendingDisconnects.has(connectionId)) throw new Error('正在断开连接，请等待传输清理完成')
     if (info.status !== SftpConnectionStatus.CONNECTED) throw new Error('连接未建立')
     return info
   }
@@ -1547,6 +1545,7 @@ class SftpManager {
   /** 同一 ID 重连后，旧操作不得使用新记录或新代次。 */
   isCurrentConnection(connectionId, connection) {
     return Boolean(connection?.record)
+      && !this.pendingDisconnects.has(connectionId)
       && Number.isSafeInteger(connection.generation)
       && connection.generation >= 0
       && this.connections.get(connectionId) === connection.record

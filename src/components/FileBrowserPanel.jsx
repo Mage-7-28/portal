@@ -979,7 +979,14 @@ function FileBrowserPanel({
     const connectionId = currentConnectionId
     // 用户主动断开时忽略正在传输中的连接事件；只有意外断开才显示重连提示。
     activeConnectionIdRef.current = null
-    if (connectionId) await sftpManager.disconnect(connectionId).catch(() => undefined)
+    try {
+      if (connectionId) await sftpManager.disconnect(connectionId)
+    } catch (error) {
+      activeConnectionIdRef.current = connectionId
+      if (skipConfirm) throw error
+      void notification.error('断开连接失败', normalizeError(error), { delivery: 'in-app', details: getErrorDetails(error) })
+      return
+    }
     ownedConnectionIdRef.current = null
     resetRemoteView()
     setConnectionFailure('')
@@ -987,14 +994,13 @@ function FileBrowserPanel({
 
   sessionDisconnectHandlerRef.current = async () => {
     if (currentConnectionId) {
-      ownedConnectionIdRef.current = null
       await handleDisconnect({ skipConfirm: true })
       return
     }
     const connectionId = ownedConnectionIdRef.current
     activeConnectionIdRef.current = null
+    if (connectionId) await sftpManager.disconnect(connectionId)
     ownedConnectionIdRef.current = null
-    if (connectionId) await sftpManager.disconnect(connectionId).catch(() => undefined)
     resetRemoteView()
     setConnectionFailure('')
   }

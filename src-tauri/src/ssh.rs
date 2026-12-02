@@ -650,6 +650,8 @@ struct OpenSession {
 struct TerminalSession {
     /// 所属 SSH 连接 ID，用于断线时批量关闭。
     connection_id: String,
+    /// 保留独立 SSH 会话供原生看门狗保活，前端暂停消费输出时仍能续期。
+    session: Session,
     /// 远程 PTY channel 的共享互斥封装。
     channel: Arc<Mutex<Channel>>,
     /// 读线程停止标记。
@@ -1770,12 +1772,12 @@ fn normalize_terminal_dimensions(columns: u32, rows: u32) -> (u32, u32) {
     crate::terminal_flow::normalize_dimensions(columns, rows)
 }
 
-/// 创建并启动 xterm PTY Shell，返回非阻塞的 SSH channel。
+/// 创建并启动 xterm PTY Shell，返回非阻塞的 SSH 会话和 channel。
 fn open_terminal_channel(
     connection: &SshConnection,
     columns: u32,
     rows: u32,
-) -> Result<Channel, SshError> {
+) -> Result<(Session, Channel), SshError> {
     let session = open_authenticated_session(connection)?;
     let mut channel = session
         .channel_session()
@@ -1790,7 +1792,7 @@ fn open_terminal_channel(
     // 非阻塞读取让读线程和键盘输入可以并行工作，不会互相占用 SSH Session 锁。
     session.set_blocking(false);
     session.set_timeout(0);
-    Ok(channel)
+    Ok((session, channel))
 }
 
 /// 从终端会话表取得指定会话。
@@ -3914,6 +3916,15 @@ fn connect_ssh_blocking(state: SshState, id: String) -> Result<ConnectResult, Ss
 }
 
 fn remove_cached_session(state: &SshState, id: &str) {
+    {
+        // 先阻止新操作，保留代次与已验证对端，供被取消的上传清理自己的暂存文件。
+        let _generations = state.connection_generations.lock().unwrap();
+        if let Some(connection) = state.connections.write().unwrap().get_mut(id) {
+            connection.connected = false;
+        }
+        state.tasks.cancel_matching(None, Some(id));
+    }
+    state.tasks.wait_for_cleanup(None, Some(id));
     invalidate_file_sessions(state, id);
     cancel_directory_size_tasks_for_connection(state, id);
     remove_directory_size_worker_pool(state, id);
@@ -3939,7 +3950,7 @@ fn remove_cached_session(state: &SshState, id: &str) {
 ///
 /// # Errors
 ///
-/// 当连接配置不存在时返回错误。
+/// 当后台任务名额已满时返回错误；连接已经不存在时仍完成幂等清理。
 #[tauri::command]
 pub async fn disconnect_ssh(state: State<'_, SshState>, id: String) -> Result<bool, SshError> {
     let state = state.inner().clone();
@@ -3947,11 +3958,12 @@ pub async fn disconnect_ssh(state: State<'_, SshState>, id: String) -> Result<bo
 }
 
 fn disconnect_ssh_blocking(state: SshState, id: String) -> Result<bool, SshError> {
+    // 浏览操作可能正在等待远端响应，取消传输不必等待它释放生命周期锁。
+    state.tasks.cancel_matching(None, Some(&id));
     let operation_lock = connection_operation_lock(&state, &id);
     let _operation = operation_lock.lock().unwrap();
-    let _ = connection_info(&state, &id, false)?;
-    close_terminals_for_connection(&state, &id);
     remove_cached_session(&state, &id);
+    close_terminals_for_connection(&state, &id);
     remove_monitor_session(&state, &id);
     if let Some(connection) = state.connections.write().unwrap().get_mut(&id) {
         connection.connected = false;
@@ -5427,9 +5439,10 @@ pub async fn open_ssh_terminal(
     {
         return Err(SshError::TerminalNotFound);
     }
-    let channel = result?;
+    let (session, channel) = result?;
     let terminal = Arc::new(TerminalSession {
         connection_id: id,
+        session,
         owner,
         generation,
         channel: Arc::new(Mutex::new(channel)),
@@ -5620,22 +5633,19 @@ impl Drop for CleanupSocketGuard {
     }
 }
 
-/// 用户取消允许清理自己的临时文件，但配置换代、断开和退出均禁止新建清理连接。
+/// 断开和退出排空任务期间仍可清理；代次、身份或已验证对端撤销后禁止重连。
 fn upload_cleanup_endpoint(
     state: &SshState,
     connection: &SshConnection,
     generation: u64,
 ) -> Option<SocketAddr> {
-    if state.runtime_stop.load(Ordering::Acquire) {
-        return None;
-    }
     let generations = state.connection_generations.lock().unwrap();
     if generations.get(&connection.id).copied().unwrap_or(0) != generation {
         return None;
     }
     let connections = state.connections.read().unwrap();
     let current = connections.get(&connection.id)?;
-    if !current.connected || !same_connection_configuration(current, connection) {
+    if !same_connection_configuration(current, connection) {
         return None;
     }
     state
@@ -5646,27 +5656,16 @@ fn upload_cleanup_endpoint(
         .copied()
 }
 
-/// 仅清理本次排他创建的随机临时叶子，不接触目标，也不重试原上传。
+/// 仅清理本次排他创建的临时资源，不接触目标，也不重试原上传。
 ///
 /// 被取消的传输 socket 已关闭时，最多用五秒独立清理连接重新验证主机指纹、
-/// 登录身份及父目录。网络不可达、身份换代或应用退出时只能尽力清理，不能
+/// 登录身份及父目录。网络不可达或身份换代时只能尽力清理，不能
 /// 据此宣称远端残留一定已移除；始终保留原任务的取消或失败结果。
-fn cleanup_upload_temporary(
+fn cleanup_upload_artifacts(
     context: &FileTransferContext<'_>,
-    policy: &RemoteMutationPolicy,
-    path: &Path,
+    cleanup: impl Fn(&Sftp) -> Result<(), SshError>,
 ) {
-    fn unlink(sftp: &Sftp, policy: &RemoteMutationPolicy, path: &Path) -> Result<(), SshError> {
-        policy
-            .validate_parent(sftp, path)
-            .map_err(SshError::FileOperationFailed)?;
-        match sftp.unlink(path) {
-            Ok(()) => Ok(()),
-            Err(error) if is_sftp_missing_path(&error) => Ok(()),
-            Err(error) => Err(SshError::FileOperationFailed(error.to_string())),
-        }
-    }
-    if unlink(context.sftp, policy, path).is_ok() {
+    if cleanup(context.sftp).is_ok() {
         return;
     }
     let state = context.state;
@@ -5705,10 +5704,27 @@ fn cleanup_upload_temporary(
         if upload_cleanup_endpoint(state, connection, generation).is_none() {
             return Err(SshError::TransferCancelled);
         }
-        unlink(&sftp, policy, path)
+        cleanup(&sftp)
     })();
     // 清理失败不能改变提交结果，也不能掩盖源变化或取消；下次不重试原操作。
     let _ = result;
+}
+
+fn cleanup_upload_temporary(
+    context: &FileTransferContext<'_>,
+    policy: &RemoteMutationPolicy,
+    path: &Path,
+) {
+    cleanup_upload_artifacts(context, |sftp| {
+        policy
+            .validate_parent(sftp, path)
+            .map_err(SshError::FileOperationFailed)?;
+        match sftp.unlink(path) {
+            Ok(()) => Ok(()),
+            Err(error) if is_sftp_missing_path(&error) => Ok(()),
+            Err(error) => Err(SshError::FileOperationFailed(error.to_string())),
+        }
+    });
 }
 
 /// 源文件长度和元数据验证通过、远端 CLOSE 成功后才提交同目录临时文件。
@@ -6270,7 +6286,74 @@ fn invalidate_file_sessions(state: &SshState, id: &str) -> bool {
     cancel_sftp_previews_for_connection(state, id);
     was_connected
 }
-/// 原生维护线程不依赖窗口存活；退出时由 shutdown_background_tasks 停止。
+/// 跳过正在操作的会话，保活不能阻塞其他通道和传输取消看门狗。
+fn keep_workspace_connections_alive(state: &SshState) {
+    let sessions: Vec<_> = state
+        .connection_pool
+        .read()
+        .unwrap()
+        .iter()
+        .map(|(id, session)| (id.clone(), session.clone()))
+        .collect();
+    for (id, session) in sessions {
+        let operation_lock = connection_operation_lock(state, &id);
+        let Ok(_operation) = operation_lock.try_lock() else {
+            continue;
+        };
+        if connection_info(state, &id, true).is_err()
+            || !state
+                .connection_pool
+                .read()
+                .unwrap()
+                .get(&id)
+                .is_some_and(|current| Arc::ptr_eq(current, &session))
+        {
+            continue;
+        }
+        let result = match session.try_lock() {
+            Ok(session) => session.keepalive_send(),
+            Err(_) => continue,
+        };
+        if let Err(error) = result {
+            if is_connection_loss(&error) {
+                mark_connection_disconnected(state, &id, error.to_string());
+            }
+        }
+    }
+    let sessions: Vec<_> = state
+        .monitor_sessions
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(id, (generation, session))| (id.clone(), *generation, session.clone()))
+        .collect();
+    for (id, generation, session) in sessions {
+        let result = match session.try_lock() {
+            Ok(session) => session.keepalive_send(),
+            Err(_) => continue,
+        };
+        if result.is_err_and(|error| is_connection_loss(&error)) {
+            remove_monitor_session_if_same(state, &id, generation, &session);
+        }
+    }
+    let terminals: Vec<_> = state
+        .terminal_sessions
+        .read()
+        .unwrap()
+        .values()
+        .cloned()
+        .collect();
+    for terminal in terminals {
+        if let Ok(_channel) = terminal.channel.try_lock() {
+            if !terminal.stop.load(Ordering::Acquire) {
+                // 会话为非阻塞模式；终端读写路径继续负责报告实际断线。
+                let _ = terminal.session.keepalive_send();
+            }
+        }
+    }
+}
+
+/// 原生维护线程不依赖 WebView 定时器或可见性；退出时由 shutdown_background_tasks 停止。
 pub fn start_background_maintenance(state: SshState) {
     thread::spawn(move || {
         while !state.runtime_stop.load(Ordering::Acquire) {
@@ -6281,6 +6364,7 @@ pub fn start_background_maintenance(state: SshState) {
                 .lock()
                 .unwrap()
                 .retain(|entry| entry.is_fresh());
+            keep_workspace_connections_alive(&state);
             thread::sleep(Duration::from_secs(1));
         }
     });
@@ -6311,13 +6395,19 @@ pub fn cleanup_window(state: &SshState, owner: &str) {
         close_terminal_session(&state.terminal_sessions, &id);
     }
     state.tasks.cancel_matching(Some(owner), None);
+    state.tasks.wait_for_cleanup(Some(owner), None);
     state.transfer_registry.clear_owner(owner);
     state.directory_requests.cancel_matching(Some(owner), None);
 }
 pub fn shutdown_background_tasks(state: &SshState) {
-    state.runtime_stop.store(true, Ordering::Release);
+    {
+        // 与任务登记使用同一把短锁，避免退出取消后又登记迟到任务。
+        let _windows = state.window_generations.lock().unwrap();
+        state.runtime_stop.store(true, Ordering::Release);
+    }
     cancel_all_sftp_previews(state);
     state.tasks.cancel_matching(None, None);
+    state.tasks.wait_for_cleanup(None, None);
     state.directory_requests.cancel_matching(None, None);
     state.terminal_requests.cancel_matching(None, None);
     state.transfer_pool.lock().unwrap().clear();
@@ -6865,7 +6955,7 @@ mod tests {
     }
 
     #[test]
-    fn cleanup_reconnect_requires_the_same_live_identity_but_not_an_uncancelled_task() {
+    fn cleanup_reconnect_keeps_the_same_identity_until_disconnect_finishes() {
         let state = SshState::default();
         let connection = SshConnection {
             id: "cleanup-unit".into(),
@@ -6923,7 +7013,114 @@ mod tests {
             .unwrap()
             .insert(connection.id.clone(), 0);
         state.runtime_stop.store(true, Ordering::Release);
+        state
+            .connections
+            .write()
+            .unwrap()
+            .get_mut(&connection.id)
+            .unwrap()
+            .connected = false;
+        assert_eq!(
+            upload_cleanup_endpoint(&state, &connection, 0),
+            Some(endpoint)
+        );
+        invalidate_file_sessions(&state, &connection.id);
         assert_eq!(upload_cleanup_endpoint(&state, &connection, 0), None);
+    }
+
+    #[test]
+    fn disconnect_waits_for_worker_cleanup_before_invalidating_identity() {
+        let state = SshState::default();
+        let connection = SshConnection {
+            id: "draining".into(),
+            host: "example.invalid".into(),
+            port: 22,
+            username: "unit".into(),
+            auth_method: "password".into(),
+            host_key_fingerprint: Some("unit-fingerprint".into()),
+            password: String::new(),
+            connected: true,
+        };
+        let endpoint = "192.0.2.10:22".parse().unwrap();
+        state
+            .connections
+            .write()
+            .unwrap()
+            .insert(connection.id.clone(), connection.clone());
+        state
+            .connection_endpoints
+            .lock()
+            .unwrap()
+            .insert(connection.id.clone(), endpoint);
+        state
+            .tasks
+            .register("window", "upload", &connection.id, 0, "host:22")
+            .unwrap();
+        let worker = state.tasks.acquire("upload").unwrap();
+        let closing = state.clone();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let thread = thread::spawn(move || {
+            sender
+                .send(disconnect_ssh_blocking(closing, "draining".into()))
+                .unwrap();
+        });
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while (!state.tasks.cancelled("upload")
+            || connection_info(&state, &connection.id, true).is_ok())
+            && Instant::now() < deadline
+        {
+            thread::sleep(Duration::from_millis(1));
+        }
+        let can_cleanup = upload_cleanup_endpoint(&state, &connection, 0) == Some(endpoint);
+        let accepts_new_work = connection_info(&state, &connection.id, true).is_ok();
+        state
+            .tasks
+            .finish("upload", Err(json!({"code":"TransferCancelled"})));
+        let waited_for_worker = receiver.recv_timeout(Duration::from_millis(30)).is_err();
+        drop(worker);
+        if waited_for_worker {
+            assert!(receiver
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap()
+                .is_ok());
+        }
+        thread.join().unwrap();
+        assert!(can_cleanup, "清理完成前必须保留原身份和已验证的对端");
+        assert!(!accepts_new_work, "断开期间不能启动新的远程操作");
+        assert!(waited_for_worker, "发布取消状态后还须等待工作者释放资源");
+        assert_eq!(upload_cleanup_endpoint(&state, &connection, 0), None);
+    }
+
+    #[test]
+    fn keepalives_skip_busy_sessions_without_blocking_maintenance() {
+        let state = SshState::default();
+        let session = Arc::new(Mutex::new(Session::new().unwrap()));
+        state
+            .connection_pool
+            .write()
+            .unwrap()
+            .insert("busy".into(), session.clone());
+        state
+            .monitor_sessions
+            .lock()
+            .unwrap()
+            .insert("busy".into(), (0, session.clone()));
+        let operation = connection_operation_lock(&state, "busy");
+        let busy_operation = operation.lock().unwrap();
+        let busy_session = session.lock().unwrap();
+        let maintenance = state.clone();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let worker = thread::spawn(move || {
+            keep_workspace_connections_alive(&maintenance);
+            sender.send(()).unwrap();
+        });
+        let skipped = receiver.recv_timeout(Duration::from_secs(1)).is_ok();
+        drop(busy_session);
+        drop(busy_operation);
+        worker.join().unwrap();
+        assert!(skipped, "忙碌通道不能阻塞其他通道保活和传输清理");
+        assert!(state.connection_pool.read().unwrap().contains_key("busy"));
+        assert!(state.monitor_sessions.lock().unwrap().contains_key("busy"));
     }
 
     fn assert_unhealthy_cache_cleanup_completes(monitor: bool) {

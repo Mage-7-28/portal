@@ -107,7 +107,7 @@ function MainApp() {
       if (!confirmed) return
 
       exitRequestedRef.current = true
-      await closeServerWorkspaceWindows().catch(() => undefined)
+      await closeServerWorkspaceWindows()
       await invoke('exit_application')
     } catch (error) {
       exitRequestedRef.current = false
