@@ -1,4 +1,4 @@
-// Catppuccin（MIT）配色直接内嵌，授权见 THIRD-PARTY-NOTICES.md。
+// 内嵌 Catppuccin 与 GitHub Primer 配色（MIT），授权见 THIRD-PARTY-NOTICES.md。
 const palettes = {
   mocha: {
     label: 'Mocha · 深色',
@@ -51,6 +51,30 @@ const palettes = {
     brightBlack: '#626880',
     brightWhite: '#b5bfe2'
   },
+  // 对齐 IDEA 当前的 GitHub Dark Experimental 配色，仅使用 ANSI 前景色。
+  'idea-dark': {
+    label: 'IDEA · 深色',
+    background: '#1e1e1e',
+    foreground: '#c9d1d9',
+    cursor: '#79c0ff',
+    selectionBackground: '#245187',
+    black: '#484f58',
+    red: '#ff7b72',
+    green: '#3fb950',
+    yellow: '#d29922',
+    blue: '#58a6ff',
+    magenta: '#bc8cff',
+    cyan: '#39c5cf',
+    white: '#b1bac4',
+    brightBlack: '#6e7681',
+    brightRed: '#ffa198',
+    brightGreen: '#56d364',
+    brightYellow: '#e3b341',
+    brightBlue: '#79c0ff',
+    brightMagenta: '#d2a8ff',
+    brightCyan: '#56d4dd',
+    brightWhite: '#f0f6fc'
+  },
   latte: {
     label: 'Latte · 浅色',
     background: '#eff1f5',
@@ -72,14 +96,14 @@ const palettes = {
 
 export const TERMINAL_THEMES = Object.fromEntries(Object.entries(palettes).map(([ id, { label, ...palette }]) => {
   const colors = {
-    ...palette,
     cursorAccent: palette.background,
     brightRed: palette.red,
     brightGreen: palette.green,
     brightYellow: palette.yellow,
     brightBlue: palette.blue,
     brightMagenta: palette.magenta,
-    brightCyan: palette.cyan
+    brightCyan: palette.cyan,
+    ...palette
   }
   return [ id, { label, colors, style: Object.fromEntries(Object.entries(colors).map(([ key, value ]) => [ `--terminal-${ key }`, value ])) }]
 }))
