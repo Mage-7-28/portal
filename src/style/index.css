@@ -1229,7 +1229,7 @@ html,
   overflow: hidden;
   border: 1px solid #45474d;
   border-radius: 5px;
-  background: #1e1f22;
+  background: var(--terminal-background, #1e1e2e);
 }
 
 /* 将实际渲染区域与外框装饰隔离，缩小分栏时只保留能完整容纳的终端行。 */
@@ -1264,7 +1264,7 @@ html,
 
 .terminal-emulator .xterm-rows {
   pointer-events: none;
-  color: #e6e8eb !important;
+  color: var(--terminal-foreground, #cdd6f4) !important;
   line-height: 1.25;
   white-space: pre;
 }
@@ -1288,52 +1288,63 @@ html,
 }
 
 .terminal-emulator .xterm-rows .xterm-cursor-bar {
-  box-shadow: 1px 0 0 #eb9070 inset;
+  box-shadow: 1px 0 0 var(--terminal-cursor, #f5e0dc) inset;
 }
 
 .terminal-emulator .xterm-rows .xterm-cursor-underline {
-  border-bottom: 1px solid #eb9070;
+  border-bottom: 1px solid var(--terminal-cursor, #f5e0dc);
 }
 
 .terminal-emulator .xterm-selection div {
-  background-color: rgba(235, 144, 112, 0.28);
+  background-color: var(--terminal-selectionBackground, #45475a);
 }
 
 /* ANSI 基础色与终端主题保持一致，避免动态 style 标签被系统 WebView 拦截后颜色退化。 */
-.terminal-emulator .xterm-rows .xterm-fg-0 { color: #1e1f22 !important; }
-.terminal-emulator .xterm-rows .xterm-fg-1 { color: #d86f6f !important; }
-.terminal-emulator .xterm-rows .xterm-fg-2 { color: #8fb996 !important; }
-.terminal-emulator .xterm-rows .xterm-fg-3 { color: #d0a965 !important; }
-.terminal-emulator .xterm-rows .xterm-fg-4 { color: #7f9fb0 !important; }
-.terminal-emulator .xterm-rows .xterm-fg-5 { color: #a894b5 !important; }
-.terminal-emulator .xterm-rows .xterm-fg-6 { color: #7fa6a4 !important; }
-.terminal-emulator .xterm-rows .xterm-fg-7 { color: #d8dbe0 !important; }
-.terminal-emulator .xterm-rows .xterm-fg-8 { color: #858991 !important; }
-.terminal-emulator .xterm-rows .xterm-fg-9 { color: #ed9088 !important; }
-.terminal-emulator .xterm-rows .xterm-fg-10 { color: #a8caa9 !important; }
-.terminal-emulator .xterm-rows .xterm-fg-11 { color: #e4c17a !important; }
-.terminal-emulator .xterm-rows .xterm-fg-12 { color: #a2bfce !important; }
-.terminal-emulator .xterm-rows .xterm-fg-13 { color: #c0aacd !important; }
-.terminal-emulator .xterm-rows .xterm-fg-14 { color: #a2c2bd !important; }
-.terminal-emulator .xterm-rows .xterm-fg-15 { color: #f1f3f5 !important; }
-.terminal-emulator .xterm-rows .xterm-fg-257 { color: #e6e8eb !important; }
+.terminal-emulator .xterm-rows .xterm-fg-0 { color: var(--terminal-black, #45475a) !important; }
+.terminal-emulator .xterm-rows .xterm-fg-1 { color: var(--terminal-red, #f38ba8) !important; }
+.terminal-emulator .xterm-rows .xterm-fg-2 { color: var(--terminal-green, #a6e3a1) !important; }
+.terminal-emulator .xterm-rows .xterm-fg-3 { color: var(--terminal-yellow, #f9e2af) !important; }
+.terminal-emulator .xterm-rows .xterm-fg-4 { color: var(--terminal-blue, #89b4fa) !important; }
+.terminal-emulator .xterm-rows .xterm-fg-5 { color: var(--terminal-magenta, #f5c2e7) !important; }
+.terminal-emulator .xterm-rows .xterm-fg-6 { color: var(--terminal-cyan, #94e2d5) !important; }
+.terminal-emulator .xterm-rows .xterm-fg-7 { color: var(--terminal-white, #a6adc8) !important; }
+.terminal-emulator .xterm-rows .xterm-fg-8 { color: var(--terminal-brightBlack, #585b70) !important; }
+.terminal-emulator .xterm-rows .xterm-fg-9 { color: var(--terminal-brightRed, #f38ba8) !important; }
+.terminal-emulator .xterm-rows .xterm-fg-10 { color: var(--terminal-brightGreen, #a6e3a1) !important; }
+.terminal-emulator .xterm-rows .xterm-fg-11 { color: var(--terminal-brightYellow, #f9e2af) !important; }
+.terminal-emulator .xterm-rows .xterm-fg-12 { color: var(--terminal-brightBlue, #89b4fa) !important; }
+.terminal-emulator .xterm-rows .xterm-fg-13 { color: var(--terminal-brightMagenta, #f5c2e7) !important; }
+.terminal-emulator .xterm-rows .xterm-fg-14 { color: var(--terminal-brightCyan, #94e2d5) !important; }
+.terminal-emulator .xterm-rows .xterm-fg-15 { color: var(--terminal-brightWhite, #bac2de) !important; }
+.terminal-emulator .xterm-rows .xterm-fg-257 { color: var(--terminal-foreground, #cdd6f4) !important; }
 
-.terminal-emulator .xterm-rows .xterm-bg-0 { background-color: #1e1f22 !important; }
-.terminal-emulator .xterm-rows .xterm-bg-1 { background-color: #d86f6f !important; }
-.terminal-emulator .xterm-rows .xterm-bg-2 { background-color: #8fb996 !important; }
-.terminal-emulator .xterm-rows .xterm-bg-3 { background-color: #d0a965 !important; }
-.terminal-emulator .xterm-rows .xterm-bg-4 { background-color: #7f9fb0 !important; }
-.terminal-emulator .xterm-rows .xterm-bg-5 { background-color: #a894b5 !important; }
-.terminal-emulator .xterm-rows .xterm-bg-6 { background-color: #7fa6a4 !important; }
-.terminal-emulator .xterm-rows .xterm-bg-7 { background-color: #d8dbe0 !important; }
-.terminal-emulator .xterm-rows .xterm-bg-8 { background-color: #858991 !important; }
-.terminal-emulator .xterm-rows .xterm-bg-9 { background-color: #ed9088 !important; }
-.terminal-emulator .xterm-rows .xterm-bg-10 { background-color: #a8caa9 !important; }
-.terminal-emulator .xterm-rows .xterm-bg-11 { background-color: #e4c17a !important; }
-.terminal-emulator .xterm-rows .xterm-bg-12 { background-color: #a2bfce !important; }
-.terminal-emulator .xterm-rows .xterm-bg-13 { background-color: #c0aacd !important; }
-.terminal-emulator .xterm-rows .xterm-bg-14 { background-color: #a2c2bd !important; }
-.terminal-emulator .xterm-rows .xterm-bg-15 { background-color: #f1f3f5 !important; }
+.terminal-emulator .xterm-rows .xterm-bg-0 { background-color: var(--terminal-black, #45475a) !important; }
+.terminal-emulator .xterm-rows .xterm-bg-1 { background-color: var(--terminal-red, #f38ba8) !important; }
+.terminal-emulator .xterm-rows .xterm-bg-2 { background-color: var(--terminal-green, #a6e3a1) !important; }
+.terminal-emulator .xterm-rows .xterm-bg-3 { background-color: var(--terminal-yellow, #f9e2af) !important; }
+.terminal-emulator .xterm-rows .xterm-bg-4 { background-color: var(--terminal-blue, #89b4fa) !important; }
+.terminal-emulator .xterm-rows .xterm-bg-5 { background-color: var(--terminal-magenta, #f5c2e7) !important; }
+.terminal-emulator .xterm-rows .xterm-bg-6 { background-color: var(--terminal-cyan, #94e2d5) !important; }
+.terminal-emulator .xterm-rows .xterm-bg-7 { background-color: var(--terminal-white, #a6adc8) !important; }
+.terminal-emulator .xterm-rows .xterm-bg-8 { background-color: var(--terminal-brightBlack, #585b70) !important; }
+.terminal-emulator .xterm-rows .xterm-bg-9 { background-color: var(--terminal-brightRed, #f38ba8) !important; }
+.terminal-emulator .xterm-rows .xterm-bg-10 { background-color: var(--terminal-brightGreen, #a6e3a1) !important; }
+.terminal-emulator .xterm-rows .xterm-bg-11 { background-color: var(--terminal-brightYellow, #f9e2af) !important; }
+.terminal-emulator .xterm-rows .xterm-bg-12 { background-color: var(--terminal-brightBlue, #89b4fa) !important; }
+.terminal-emulator .xterm-rows .xterm-bg-13 { background-color: var(--terminal-brightMagenta, #f5c2e7) !important; }
+.terminal-emulator .xterm-rows .xterm-bg-14 { background-color: var(--terminal-brightCyan, #94e2d5) !important; }
+.terminal-emulator .xterm-rows .xterm-bg-15 { background-color: var(--terminal-brightWhite, #bac2de) !important; }
+
+/* 普通输出从首帧就隐藏远端色块；复制选区与备用屏幕的应用样式不受影响。 */
+.terminal-emulator .xterm[data-buffer-type="normal"] .xterm-rows span:not(.xterm-cursor-block):not(.xterm-cursor-outline) {
+  background-color: transparent !important;
+}
+
+.terminal-theme-select {
+  width: 142px;
+  flex: 0 0 auto;
+  font-size: 11px;
+}
 
 .terminal-hint {
   display: flex;
@@ -1951,7 +1962,8 @@ html,
   pointer-events: none;
 }
 
-.server-terminal-controls { white-space: nowrap; }
+.server-terminal-controls { justify-content: flex-end; flex-wrap: wrap; row-gap: 2px; }
+.server-terminal-controls .terminal-theme-select { width: 132px; }
 .server-terminal-controls .ant-btn { padding-inline: 6px; height: 25px; font-size: 11px; }
 .server-terminal-controls .terminal-font-size-label { color: var(--portal-geek-text-muted); font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
 

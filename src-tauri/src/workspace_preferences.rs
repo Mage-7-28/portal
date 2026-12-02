@@ -126,6 +126,7 @@ fn is_plain_preference(key: &str) -> bool {
             | "update_skipped_version"
             | "show_hidden_files"
             | "terminal_font_size"
+            | "terminal_theme"
     )
 }
 
@@ -184,6 +185,7 @@ mod tests {
             "update_skipped_version",
             "show_hidden_files",
             "terminal_font_size",
+            "terminal_theme",
         ] {
             assert!(is_plain_preference(key));
         }

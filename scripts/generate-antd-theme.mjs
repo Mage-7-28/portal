@@ -35,6 +35,7 @@ const css = extractStyle({
     'Radio',
     'Row',
     'Segmented',
+    'Select',
     'Space',
     'Spin',
     'Splitter',

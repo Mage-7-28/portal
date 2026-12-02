@@ -2,19 +2,21 @@
  * 远程终端 UI。
  * xterm 只处理显示和输入，PTY 生命周期由 Tauri 命令与 Channel 完成闭环。
  */
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Button, Input, Spin } from 'antd'
 import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon } from '@xterm/addon-search'
 import { Terminal } from '@xterm/xterm'
 import { Channel, invoke } from '@tauri-apps/api/core'
 import AppIcon from './AppIcon'
+import TerminalThemeSelect from './TerminalThemeSelect.jsx'
 import { getErrorCode, getErrorDetails, normalizeError, StoreKeys } from '../utils/constants.js'
 import { notification } from '../utils/notificationUtils.js'
 import { store, useStoreValue } from '../utils/storeUtils.js'
 import { normalizeTerminalFontSize } from '../utils/workspacePreferences.js'
 import { createInputQueue, createOutputReceiver, createResizeQueue, normalizeTerminalDimensions } from '../utils/terminalTransport.js'
-import { createTerminalOutputDecorator } from '../utils/terminalOutput.js'
+import { createTerminalLogHighlighter } from '../utils/terminalOutput.js'
+import { normalizeTerminalTheme, TERMINAL_THEMES } from '../utils/terminalThemes.js'
 
 /**
  * 为每个终端 WebView 生成独立的后端会话标识。
@@ -30,31 +32,6 @@ const createTerminalId = () => {
 
 // 即使随机数回退值相同，同一 WebView 的不同打开操作也使用不同代次。
 let nextTerminalGeneration = 0
-
-// xterm 的基础主题令牌，与 CSS ANSI 颜色兜底保持一致。
-const TERMINAL_THEME = {
-  background: '#1e1f22',
-  foreground: '#e6e8eb',
-  cursor: '#eb9070',
-  cursorAccent: '#1e1f22',
-  selectionBackground: 'rgba(235, 144, 112, 0.28)',
-  black: '#1e1f22',
-  red: '#d86f6f',
-  green: '#8fb996',
-  yellow: '#d0a965',
-  blue: '#7f9fb0',
-  magenta: '#a894b5',
-  cyan: '#7fa6a4',
-  white: '#d8dbe0',
-  brightBlack: '#858991',
-  brightRed: '#ed9088',
-  brightGreen: '#a8caa9',
-  brightYellow: '#e4c17a',
-  brightBlue: '#a2bfce',
-  brightMagenta: '#c0aacd',
-  brightCyan: '#a2c2bd',
-  brightWhite: '#f1f3f5'
-}
 
 // 终端优先使用等宽字体，按 macOS、Windows、Linux 的常见字体顺序回退。
 const TERMINAL_FONT_FAMILY = '"SF Mono", "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", "DejaVu Sans Mono", monospace'
@@ -74,8 +51,6 @@ const SEARCH_OPTIONS = {
   regex: false,
   caseSensitive: false,
   decorations: {
-    matchBackground: '#4a4540',
-    activeMatchBackground: '#805c4e',
     matchOverviewRuler: '#67c7d1',
     activeMatchColorOverviewRuler: '#eb9070'
   }
@@ -87,6 +62,12 @@ class ControlledSearchAddon extends SearchAddon {
     super.activate(new Proxy(terminal, {
       get(target, key) {
         if (key === 'onWriteParsed' || key === 'onResize') return () => ({ dispose: () => undefined })
+        // 搜索插件没有前景色选项，在注册装饰时改为纯文字高亮，并置于日志颜色上方。
+        if (key === 'registerDecoration') return options => target.registerDecoration({
+          ...options,
+          foregroundColor: target.options.theme.yellow,
+          layer: 'top'
+        })
         const value = Reflect.get(target, key, target)
         return typeof value === 'function' ? value.bind(target) : value
       }
@@ -177,6 +158,7 @@ export const TerminalView = ({
   // xterm 容器和实例引用；实例存于 ref 以便按钮和清理回调读取最新对象。
   const containerRef = useRef(null)
   const terminalRef = useRef(null)
+  const logHighlighterRef = useRef(null)
   const fitTerminalRef = useRef(() => undefined)
   const searchAddonRef = useRef(null)
   const runSearchRef = useRef(() => undefined)
@@ -198,6 +180,10 @@ export const TerminalView = ({
   const [ searchTerm, setSearchTerm ] = useState('')
   const [ searchResults, setSearchResults ] = useState({ resultIndex: -1, resultCount: 0 })
   const storedFontSize = useStoreValue(StoreKeys.TERMINAL_FONT_SIZE)
+  const storedTheme = useStoreValue(StoreKeys.TERMINAL_THEME)
+  const terminalTheme = TERMINAL_THEMES[normalizeTerminalTheme(storedTheme)]
+  const themeRef = useRef(terminalTheme)
+  themeRef.current = terminalTheme
   const [ fontSize, setFontSize ] = useState(() => normalizeTerminalFontSize(storedFontSize))
   const fontSizeRef = useRef(fontSize)
   const fontWriteRevisionRef = useRef(0)
@@ -257,6 +243,14 @@ export const TerminalView = ({
   const requestFit = useCallback(() => fitTerminalRef.current(), [])
   const controls = useMemo(() => ({ openSearch, adjustFontSize, resetFontSize, requestFit }), [ openSearch, adjustFontSize, resetFontSize, requestFit ])
 
+  useLayoutEffect(() => {
+    const terminal = terminalRef.current
+    if (!terminal) return
+    terminal.options.theme = terminalTheme.colors
+    logHighlighterRef.current?.refresh()
+    if (searchOpenRef.current && searchTermRef.current) runSearchRef.current('next', true, true)
+  }, [terminalTheme])
+
   // 自动聚焦只在窗口和终端都可交互、且用户没有聚焦其他控件时发生。
   const focusTerminalIfAvailable = useCallback(() => {
     if (!activeRef.current || searchOpenRef.current || (document.hasFocus && !document.hasFocus())) return
@@ -312,7 +306,7 @@ export const TerminalView = ({
 
     const motionPreference = window.matchMedia?.('(prefers-reduced-motion: reduce)')
     const terminal = new Terminal({
-      // SearchAddon 的结果计数与高亮依赖 xterm 的实验性 decoration API。
+      // 搜索与日志高亮依赖 xterm 的实验性 decoration API。
       allowProposedApi: true,
       convertEol: false,
       cursorBlink: !motionPreference?.matches,
@@ -321,8 +315,9 @@ export const TerminalView = ({
       fontFamily: TERMINAL_FONT_FAMILY,
       fontSize: fontSizeRef.current,
       lineHeight: 1.25,
+      minimumContrastRatio: 4.5,
       scrollback: 5000,
-      theme: TERMINAL_THEME
+      theme: themeRef.current.colors
     })
     const fitAddon = new FitAddon()
     terminal.loadAddon(fitAddon)
@@ -588,9 +583,9 @@ export const TerminalView = ({
     }
     resizeQueue = createResizeQueue({ terminalId, generation, invoke: invokeResize, onResize: applyEffectiveDimensions })
 
-    const decorateTerminalOutput = createTerminalOutputDecorator()
+    const logHighlighter = createTerminalLogHighlighter(terminal)
+    logHighlighterRef.current = logHighlighter
     const startupOutputEncoder = new globalThis.TextEncoder()
-    const writeTerminalOutput = (data, consumed) => terminal.write(decorateTerminalOutput(data), consumed)
     const flushStartupOutput = () => {
       let index = 0
       // 保持暂存状态直到队列完全写入，避免同步重入时新数据插到旧数据之前。
@@ -598,7 +593,7 @@ export const TerminalView = ({
         const item = startupOutput[index]
         startupOutput[index++] = null
         startupOutputBytes -= item.bytes
-        writeTerminalOutput(item.data, item.consumed)
+        terminal.write(item.data, item.consumed)
       }
       startupOutput = []
       startupOutputBytes = 0
@@ -608,10 +603,10 @@ export const TerminalView = ({
       terminalId,
       generation,
       invoke,
-      // xterm 自带 VT/ANSI 解析器；普通日志只增强关键词颜色，交互式控制序列原样传递。
+      // PTY 数据原样交给 xterm，日志高亮在解析完成后处理，不影响输出确认与背压。
       write: (data, consumed) => {
         if (startupConfirmed) {
-          writeTerminalOutput(data, consumed)
+          terminal.write(data, consumed)
           return
         }
         const remaining = STARTUP_OUTPUT_MAX_BYTES - startupOutputBytes
@@ -751,6 +746,8 @@ export const TerminalView = ({
       releaseSearch()
       searchOutputDisposable.dispose()
       searchResizeDisposable.dispose()
+      logHighlighter.dispose()
+      if (logHighlighterRef.current === logHighlighter) logHighlighterRef.current = null
       terminalContainer.removeEventListener('pointerdown', pauseSearchWhileSelecting, true)
       document.removeEventListener('pointerup', resumeSearchAfterSelecting, true)
       document.removeEventListener('pointercancel', resumeSearchAfterSelecting, true)
@@ -895,7 +892,7 @@ export const TerminalView = ({
   return (
     <div
       className="terminal-view"
-      style={{ position: 'relative', '--terminal-font-size': `${ fontSize }px` }}
+      style={{ ...terminalTheme.style, position: 'relative', '--terminal-font-size': `${ fontSize }px` }}
       onKeyDownCapture={handleSearchShortcut}
     >
       {showConnectionMeta && (
@@ -906,6 +903,7 @@ export const TerminalView = ({
             {statusLabel}
           </span>
           <div style={{ display: 'flex', flex: '0 0 auto', alignItems: 'center', gap: 2 }}>
+            <TerminalThemeSelect />
             <Button
               type="text"
               size="small"

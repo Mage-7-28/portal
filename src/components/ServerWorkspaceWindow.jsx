@@ -16,6 +16,7 @@ import { formatServerWorkspaceTitle, SERVER_WORKSPACE_CLOSE_EVENT, SERVER_WORKSP
 import { normalizeTerminalFontSize, normalizeWorkspaceLayout, shouldRevealWorkspace } from '../utils/workspacePreferences.js'
 import useKeyboardShortcuts from '../utils/useKeyboardShortcuts.js'
 import ConnectionBootScreen from './ConnectionBootScreen.jsx'
+import TerminalThemeSelect from './TerminalThemeSelect.jsx'
 import FileBrowserPanel from './FileBrowserPanel.jsx'
 import TransferProgressProvider from './TransferProgressProvider.jsx'
 import ServerMonitorPanel from './ServerMonitorPanel.jsx'
@@ -420,6 +421,7 @@ const ServerWorkspaceWindow = ({ connectionId, connection }) => {
                       title="远程终端"
                       extra={connectedProfile ? (
                         <Space size={4} className="server-terminal-controls">
+                          <TerminalThemeSelect />
                           <Tag
                             className="server-terminal-status"
                             color={{ connected: 'success', connecting: 'processing', error: 'error' }[terminalStatus.status] || 'default'}

@@ -1,5 +1,6 @@
 "scope","module name","license","repository"
 "project","portal@4.0.0","MIT",""
+"frontend-resource","Catppuccin palette","MIT","https://github.com/catppuccin/palette"
 "frontend-runtime","@rc-component/virtual-list@1.0.2","MIT","https://github.com/react-component/virtual-list"
 "frontend-runtime","@tauri-apps/api@2.10.1","Apache-2.0 OR MIT","https://github.com/tauri-apps/tauri"
 "frontend-runtime","@tauri-apps/plugin-clipboard-manager@2.3.2","MIT OR Apache-2.0","https://github.com/tauri-apps/plugins-workspace"

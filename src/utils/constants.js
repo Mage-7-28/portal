@@ -16,6 +16,7 @@ export const StoreKeys = {
   UPDATE_SKIPPED_VERSION: 'update_skipped_version',
   SHOW_HIDDEN_FILES: 'show_hidden_files',
   TERMINAL_FONT_SIZE: 'terminal_font_size',
+  TERMINAL_THEME: 'terminal_theme',
   WORKSPACE_LAYOUTS: 'workspace_layouts'
 }
 
