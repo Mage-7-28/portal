@@ -134,16 +134,6 @@ const ServerMonitorPanel = ({ connectionId, active = true, onInitialStateChange 
           {snapshot && <Tag className="server-monitor-platform-tag">{getPlatformLabel(snapshot.platform)}</Tag>}
         </div>
       )}
-      extra={(
-        <span
-          className="server-monitor-health"
-          role="img"
-          aria-label={state.error ? '监控采样暂不可用' : snapshot ? '监控采样正常' : '正在等待监控采样'}
-          title="每 5 秒自动采集服务器状态"
-        >
-          <span className={`server-monitor-live-dot${ state.error || !snapshot ? ' is-stale' : '' }`} aria-hidden="true" />
-        </span>
-      )}
       styles={{ body: { minHeight: 0 }}}
     >
       <div className="server-monitor-content">

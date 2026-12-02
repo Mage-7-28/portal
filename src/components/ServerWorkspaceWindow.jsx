@@ -12,7 +12,7 @@ import { AntdThemeConfig } from '../theme/antdTheme.js'
 import { useStoreValue } from '../utils/storeUtils.js'
 import { normalizeError, StoreKeys } from '../utils/constants.js'
 import { formatServerWorkspaceTitle, SERVER_WORKSPACE_CLOSE_EVENT, SERVER_WORKSPACE_PROFILE_EVENT } from '../utils/serverWorkspace.js'
-import { getWorkspaceConnectionHealth, normalizeTerminalFontSize, normalizeWorkspaceLayout, shouldRevealWorkspace } from '../utils/workspacePreferences.js'
+import { normalizeTerminalFontSize, normalizeWorkspaceLayout, shouldRevealWorkspace } from '../utils/workspacePreferences.js'
 import useKeyboardShortcuts from '../utils/useKeyboardShortcuts.js'
 import ConnectionBootScreen from './ConnectionBootScreen.jsx'
 import FileBrowserPanel from './FileBrowserPanel.jsx'
@@ -90,7 +90,6 @@ const ServerWorkspaceWindow = ({ connectionId, connection }) => {
   if (!currentWindow.current) currentWindow.current = getCurrentWindow()
   connectionProfileRef.current = connectionProfile
   terminalRetryRequestRef.current = terminalRetryRequestId
-  const workspaceHealth = getWorkspaceConnectionHealth({ files: sessionState, terminal: terminalStatus, monitor: monitorState })
 
   const closeWindow = useCallback(async () => {
     if (closingRef.current) return
@@ -392,19 +391,6 @@ const ServerWorkspaceWindow = ({ connectionId, connection }) => {
             aria-hidden={!workspaceReady}
             inert={!workspaceReady}
           >
-            <div className="server-workspace-health" data-status={workspaceHealth.status} role="status" aria-live="polite">
-              <span className="server-workspace-health-copy">
-                <span className="server-workspace-health-indicator" aria-hidden="true" />
-                <strong>{workspaceHealth.label}</strong>
-              </span>
-              <span className="server-workspace-health-channels" aria-label="各连接通道状态">
-                {workspaceHealth.channels.map(channel => (
-                  <span className="server-workspace-health-channel" data-state={channel.status} key={channel.id}>
-                    <span aria-hidden="true" />{channel.label}
-                  </span>
-                ))}
-              </span>
-            </div>
             <Splitter
               className="server-workspace-horizontal"
               orientation="horizontal"
