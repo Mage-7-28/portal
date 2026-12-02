@@ -34,6 +34,10 @@ export default defineConfig(({ mode }) => ({
   esbuild: {
     drop: mode === 'production' ? ['debugger'] : []
   },
+  // 启动时扫描预览 Worker 的依赖，避免首次高亮触发补优化和整页重载。
+  optimizeDeps: {
+    entries: [ 'index.html', 'src/workers/previewWorker.js' ]
+  },
   // 预览 Worker 按需加载 Prism 语法，生产资源需保留 ES module 分片。
   worker: {
     format: 'es'
