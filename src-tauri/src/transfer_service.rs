@@ -2,7 +2,7 @@
 use super::{
     collect_folder_download_plan_with_progress, collect_folder_upload_plan_with_progress,
     connection_generation, download_file_to_local, emit_task_event, ensure_remote_directory,
-    is_cancelled, remote_mutation_policy, upload_file_to_sftp, FileTransferContext, SshConnection,
+    is_cancelled, upload_file_to_sftp, FileTransferContext, RemoteMutationPolicy, SshConnection,
     SshError, SshState, TransferSessionLease,
 };
 use crate::local_transfer::{LocalReservationKey, LocalTransferRoot};
@@ -631,7 +631,7 @@ pub(super) fn run_batch(
         let session = lease.session();
         let sftp = lease.sftp()?;
         let policy = if request.direction == "upload" {
-            Some(remote_mutation_policy(state, &connection.id, &session)?)
+            Some(RemoteMutationPolicy)
         } else {
             None
         };
@@ -1030,7 +1030,7 @@ pub(super) fn run_batch(
                         let mut lease = TransferSessionLease::checkout_worker(&state, &connection, &task_id, &worker_id)?;
                         let sftp = lease.sftp()?;
                         let session = lease.session();
-                        let policy = if direction == "upload" { Some(remote_mutation_policy(&state, &connection.id, &session)?) } else { None };
+                        let policy = if direction == "upload" { Some(RemoteMutationPolicy) } else { None };
                         resources = Some((lease, session, sftp, policy));
                     }
                     let (lease, session, sftp, policy) = resources.as_mut().unwrap();

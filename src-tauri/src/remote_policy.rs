@@ -1,21 +1,14 @@
-//! SFTP 路径变更的保守权限边界。
+//! SFTP 路径变更的目录类型与符号链接边界。
 //!
-//! 服务器必须提供可信的 POSIX 类型、UID 与权限。此策略不替代目录句柄，
-//! 也不能判断额外 ACL 或防御同 UID 的恶意并发操作。
+//! 操作权限由服务端实际执行结果决定，不根据目录所有者或 rwx 权限位推断。
+//! 此检查不替代目录句柄，无法消除检查后路径被其他客户端替换的竞态。
 
 use ssh2::{FileStat, Sftp};
 use std::path::Path;
 
-/// UID 必须来自认证会话的 `id -u`，不能从目录所有者推断。
-pub(crate) struct RemoteMutationPolicy {
-    uid: u32,
-}
+pub(crate) struct RemoteMutationPolicy;
 
 impl RemoteMutationPolicy {
-    pub(crate) fn new(uid: u32) -> Self {
-        Self { uid }
-    }
-
     /// 逐级检查原始路径，不先通过 realpath 隐藏其中的符号链接。
     pub(crate) fn validate_directory(&self, sftp: &Sftp, path: &Path) -> Result<(), String> {
         let path = path.to_str().ok_or("远端变更路径必须是 UTF-8")?;
@@ -76,35 +69,20 @@ impl RemoteMutationPolicy {
         mut stat: impl FnMut(&str) -> Result<FileStat, String>,
     ) -> Result<(), String> {
         let mut prefix = String::from("/");
-        self.validate_stat(&stat(&prefix)?, absolute == "/")?;
-        let parts: Vec<_> = absolute
-            .split('/')
-            .filter(|part| !part.is_empty())
-            .collect();
-        for (index, part) in parts.iter().enumerate() {
+        self.validate_stat(&stat(&prefix)?)?;
+        for part in absolute.split('/').filter(|part| !part.is_empty()) {
             if prefix != "/" {
                 prefix.push('/');
             }
             prefix.push_str(part);
-            self.validate_stat(&stat(&prefix)?, index + 1 == parts.len())?;
+            self.validate_stat(&stat(&prefix)?)?;
         }
         Ok(())
     }
 
-    fn validate_stat(&self, stat: &FileStat, mutation_root: bool) -> Result<(), String> {
-        let uid = stat
-            .uid
-            .ok_or("服务器缺少可信 UID 元数据，已拒绝远端变更")?;
-        let mode = stat
-            .perm
-            .ok_or("服务器缺少可信 POSIX 权限，已拒绝远端变更")?;
-        if !stat.is_dir() || (uid != self.uid && uid != 0) {
-            return Err("远端变更路径包含链接、非目录或其他用户拥有的目录".to_string());
-        }
-        let shared = mode & 0o022 != 0;
-        // sticky 位只保护祖先中当前用户/root 拥有的后代；不能直接在共享目录变更。
-        if shared && (mutation_root || mode & 0o1000 == 0) {
-            return Err("远端目录允许组或其他用户写入，已拒绝不安全的变更".to_string());
+    fn validate_stat(&self, stat: &FileStat) -> Result<(), String> {
+        if !stat.is_dir() {
+            return Err("远端变更路径包含链接、非目录或无法识别的目录类型".to_string());
         }
         Ok(())
     }
@@ -131,18 +109,6 @@ fn absolute_directory(path: &str, current: &str) -> Result<String, String> {
     ))
 }
 
-/// 仅接受 ASCII UID 和一个可选末尾换行，拒绝启动脚本噪声与截断输出。
-pub(crate) fn parse_remote_uid(output: &[u8]) -> Result<u32, String> {
-    let output = output.strip_suffix(b"\n").unwrap_or(output);
-    if output.is_empty() || output.len() > 10 || !output.iter().all(u8::is_ascii_digit) {
-        return Err("远端无法提供可信 UID，已拒绝变更".to_string());
-    }
-    std::str::from_utf8(output)
-        .unwrap()
-        .parse()
-        .map_err(|_| "远端 UID 超出有效范围，已拒绝变更".to_string())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -159,50 +125,57 @@ mod tests {
     }
 
     #[test]
-    fn accepts_only_private_directories_owned_by_authenticated_user_or_root() {
-        let policy = RemoteMutationPolicy::new(1000);
-        assert!(policy
-            .validate_stat(&directory(Some(1000), Some(0o40700)), true)
-            .is_ok());
-        assert!(policy
-            .validate_stat(&directory(Some(0), Some(0o40755)), false)
-            .is_ok());
-        for (uid, mode) in [
-            (Some(2000), Some(0o40700)),
-            (Some(1000), Some(0o40770)),
-            (Some(1000), Some(0o40702)),
-            (Some(1000), Some(0o120777)),
-            (None, Some(0o40700)),
-            (Some(1000), None),
-            (Some(1000), Some(0o700)),
-        ] {
-            assert!(policy.validate_stat(&directory(uid, mode), true).is_err());
+    fn accepts_directories_regardless_of_owner_or_write_permissions() {
+        let policy = RemoteMutationPolicy;
+        for uid in [None, Some(0), Some(1000), Some(2000)] {
+            for mode in [0o40000, 0o40700, 0o40755, 0o40775, 0o40777, 0o41777] {
+                assert!(policy.validate_stat(&directory(uid, Some(mode))).is_ok());
+            }
         }
     }
 
     #[test]
-    fn allows_sticky_ancestors_but_rejects_shared_mutation_roots() {
-        let policy = RemoteMutationPolicy::new(1000);
+    fn accepts_shared_directories_at_every_path_level() {
+        let policy = RemoteMutationPolicy;
         assert!(policy
-            .validate_components("/tmp/private", |path| Ok(match path {
-                "/tmp" => directory(Some(0), Some(0o41777)),
-                "/tmp/private" => directory(Some(1000), Some(0o40700)),
+            .validate_components("/shared/nested", |path| Ok(match path {
+                "/shared" => directory(Some(2000), Some(0o40777)),
+                "/shared/nested" => directory(None, Some(0o40775)),
                 _ => directory(Some(0), Some(0o40755)),
             }))
             .is_ok());
         assert!(policy
-            .validate_stat(&directory(Some(0), Some(0o41777)), true)
-            .is_err());
-        assert!(policy
-            .validate_components("/shared/private", |path| Ok(directory(
-                Some(1000),
-                Some(if path == "/shared" { 0o40777 } else { 0o40700 })
-            )))
-            .is_err());
+            .validate_stat(&directory(Some(0), Some(0o41777)))
+            .is_ok());
     }
 
     #[test]
-    fn rejects_unsafe_paths_and_uid_output() {
+    fn rejects_links_non_directories_and_unknown_directory_types() {
+        let policy = RemoteMutationPolicy;
+        for mode in [Some(0o120777), Some(0o100666), Some(0o700), None] {
+            assert!(policy.validate_stat(&directory(Some(1000), mode)).is_err());
+        }
+        for link in ["/", "/shared", "/shared/nested"] {
+            assert!(policy
+                .validate_components("/shared/nested", |path| Ok(directory(
+                    None,
+                    Some(if path == link { 0o120777 } else { 0o40777 }),
+                )))
+                .is_err());
+        }
+    }
+
+    #[test]
+    fn preserves_directory_lookup_errors_from_the_server() {
+        let policy = RemoteMutationPolicy;
+        let error = policy
+            .validate_components("/shared", |_| Err("Permission denied".into()))
+            .unwrap_err();
+        assert_eq!(error, "Permission denied");
+    }
+
+    #[test]
+    fn rejects_unsafe_paths() {
         assert_eq!(
             absolute_directory("child", "/home/user").unwrap(),
             "/home/user/child"
@@ -210,19 +183,6 @@ mod tests {
         assert_eq!(absolute_directory(".", "/home/user").unwrap(), "/home/user");
         for path in ["../other", "/home/../other", "C:\\home", "/home\0bad"] {
             assert!(absolute_directory(path, "/home/user").is_err());
-        }
-        assert_eq!(parse_remote_uid(b"1000\n").unwrap(), 1000);
-        assert_eq!(parse_remote_uid(b"0").unwrap(), 0);
-        for output in [
-            b"".as_slice(),
-            b"-1",
-            b" 1",
-            b"1\n2\n",
-            b"1\r\n",
-            b"4294967296",
-            b"banner\n1000\n",
-        ] {
-            assert!(parse_remote_uid(output).is_err());
         }
     }
 }

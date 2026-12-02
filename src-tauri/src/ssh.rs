@@ -17,7 +17,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::local_transfer::{LocalDownload, LocalTransferRoot};
-use crate::remote_policy::{parse_remote_uid, RemoteMutationPolicy};
+use crate::remote_policy::RemoteMutationPolicy;
 use crate::scan_budget::ScanBudget;
 use crate::terminal_flow::{InputSequence, OutputFlow, PendingResize};
 use crate::transfer_tasks::{TaskSnapshot, TransferTasks};
@@ -2209,44 +2209,6 @@ fn is_sftp_missing_path(error: &ssh2::Error) -> bool {
     matches!(error.code(), ErrorCode::SFTP(LIBSSH2_FX_NO_SUCH_FILE))
 }
 
-/// 从已认证会话读取 UID；不能用可由其他用户拥有的 home 目录反推身份。
-///
-/// SFTP 不提供目录句柄相对变更，权限策略只保护普通 POSIX 私有目录。
-/// 不支持 UID 命令或可信权限元数据的服务器会明确拒绝变更，不静默降级。
-fn remote_mutation_policy(
-    state: &SshState,
-    id: &str,
-    session: &Arc<Mutex<Session>>,
-) -> Result<RemoteMutationPolicy, SshError> {
-    let channel = {
-        let session = session
-            .lock()
-            .map_err(|_| SshError::SftpFailed("会话锁已损坏".to_string()))?;
-        session.channel_session()
-    };
-    let mut channel = channel.map_err(|error| {
-        mark_ssh_error_if_connection_lost(state, id, &error);
-        SshError::FileOperationFailed(format!("无法验证远端变更身份: {error}"))
-    })?;
-    let result = (|| -> Result<u32, SshError> {
-        channel.handle_extended_data(ExtendedData::Merge)?;
-        channel.exec("id -u")?;
-        let mut output = Vec::new();
-        (&mut channel).take(32).read_to_end(&mut output)?;
-        // 先解析有界输出，避免异常命令持续输出或永不退出时等待关闭。
-        let uid = parse_remote_uid(&output).map_err(SshError::FileOperationFailed)?;
-        channel.wait_close()?;
-        if channel.exit_status()? != 0 {
-            return Err(SshError::FileOperationFailed(
-                "远端无法提供可信 UID，已拒绝变更".to_string(),
-            ));
-        }
-        Ok(uid)
-    })();
-    let _ = channel.close();
-    result.map(RemoteMutationPolicy::new)
-}
-
 // 递归统计时，子目录的权限或瞬时删除不应丢弃已经得出的统计结果。
 // 会话层错误仍按连接异常处理，避免把断线误显示为不完整的目录大小。
 fn is_recoverable_directory_size_error(error: &ssh2::Error) -> bool {
@@ -3159,7 +3121,7 @@ fn collect_remote_delete_plan(
     remote_path: &Path,
     operation_id: Option<&str>,
 ) -> Result<Vec<RemoteDeleteTarget>, SshError> {
-    // lstat 不递归扫描当时的链接；实际操作前仍需核验路径和共享目录策略。
+    // lstat 不递归扫描当时的链接；实际操作前仍需核验路径类型和符号链接边界。
     let mut pending = vec![(
         remote_path.to_path_buf(),
         remote_delete_display_path(remote_path),
@@ -3484,7 +3446,7 @@ fn run_delete(
 ) -> Result<(), SshError> {
     let mut delete_result = DeleteTaskResult::new();
     let result = (|| {
-        let policy = remote_mutation_policy(state, connection_id, session)?;
+        let policy = RemoteMutationPolicy;
         let session = session
             .lock()
             .map_err(|_| SshError::SftpFailed("会话锁已损坏".to_string()))?;
@@ -5165,7 +5127,7 @@ fn sftp_mkdir_blocking(
     if connection_generation(&state, &id) != expected_generation {
         return Err(SshError::ConnectionGenerationChanged);
     }
-    let policy = remote_mutation_policy(&state, &id, &session_for(&state, &id)?)?;
+    let policy = RemoteMutationPolicy;
     let sftp = sftp_for(&state, &id)?;
     ensure_remote_directory(&state, &id, &sftp, &policy, &remote_path, false)?;
     Ok(true)
@@ -5267,7 +5229,7 @@ fn sftp_rename_blocking(
     if connection_generation(&state, &id) != expected_generation {
         return Err(SshError::ConnectionGenerationChanged);
     }
-    let policy = remote_mutation_policy(&state, &id, &session_for(&state, &id)?)?;
+    let policy = RemoteMutationPolicy;
     let sftp = sftp_for(&state, &id)?;
     policy
         .validate_parent(&sftp, Path::new(&source_path))
@@ -5739,12 +5701,11 @@ fn cleanup_upload_temporary(
         verify_host_key(connection, &host_key_info(&session)?)?;
         authenticate(&session, connection)?;
         let session = Arc::new(Mutex::new(session));
-        let cleanup_policy = remote_mutation_policy(state, &connection.id, &session)?;
         let sftp = session.lock().unwrap().sftp()?;
         if upload_cleanup_endpoint(state, connection, generation).is_none() {
             return Err(SshError::TransferCancelled);
         }
-        unlink(&sftp, &cleanup_policy, path)
+        unlink(&sftp, policy, path)
     })();
     // 清理失败不能改变提交结果，也不能掩盖源变化或取消；下次不重试原操作。
     let _ = result;

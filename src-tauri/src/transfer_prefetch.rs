@@ -60,7 +60,7 @@ impl Prefetcher {
                 let session = lease.session();
                 let sftp = lease.sftp().ok()?;
                 let policy = if upload {
-                    Some(remote_mutation_policy(&state, &connection.id, &session).ok()?)
+                    Some(RemoteMutationPolicy)
                 } else {
                     None
                 };

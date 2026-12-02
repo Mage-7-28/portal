@@ -28,7 +28,7 @@ impl SourceStamp {
 /// 覆盖目标的可观察身份；读取时间不参与比较，避免正常读操作造成误报。
 ///
 /// SFTP v3 不提供 inode 或原子条件替换，无法检测同大小、同时间的远端并发
-/// 替换；调用方还须在提交前尽可能晚地复核，并维持私有父目录的权限边界。
+/// 替换；调用方还须在提交前尽可能晚地复核，共享目录中的并发路径替换仍可能发生。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct UploadTargetStamp {
     size: Option<u64>,
