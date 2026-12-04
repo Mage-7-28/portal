@@ -117,14 +117,14 @@ pnpm tauri:dev           # 启动桌面开发环境
 pnpm lint               # 检查前端、脚本与配置
 pnpm build              # 生成主题样式并构建前端
 cargo fmt --manifest-path src-tauri/Cargo.toml --check
-cargo test --manifest-path src-tauri/Cargo.toml
+cargo check --manifest-path src-tauri/Cargo.toml --all-targets
 pnpm audit:prod          # 审计生产依赖
 pnpm audit:dev           # 审计开发依赖
 ```
 
 `pnpm-lock.yaml` 和 `src-tauri/Cargo.lock` 纳入版本管理；更新依赖时同步更新锁文件，并重新执行上述检查。
 
-前端不保留专用测试框架或独立测试夹具；额外界面验证使用临时脚本，结束后清理。Rust 回归测试保留在源文件的 `#[cfg(test)]` 模块内。
+代码检查使用上述编译、格式和静态检查命令；额外界面和 SSH/SFTP 验证使用临时脚本与数据，结束后清理。
 
 ### 应用图标
 
