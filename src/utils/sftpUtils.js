@@ -203,6 +203,7 @@ class SftpManager {
     this.connections = new Map()
     // connectionId -> Promise，合并标签卸载与快速重连期间的重复断开命令。
     this.pendingDisconnects = new Map()
+    this.windowClosing = false
     // UI 层断线订阅者集合；每个订阅者由 subscribeConnectionLost 返回的函数移除。
     this.connectionLostListeners = new Set()
     // 连接测试的 TCP 与 SSH 握手默认超时。
@@ -660,25 +661,12 @@ class SftpManager {
     // 事件或查询也能确认登记，不能只等待可能丢失的启动回执再补发取消。
     if (registered && task.cancelRequested) void this.cancelTransfer(task.transferId).catch(() => undefined)
 
-    // 排队和启动快照的 null 总量不表示正在传输未知大小的文件。
-    if (!fromEvent && (snapshot.status === 'queued' || snapshot.status === 'starting')) return
-
     if (reportProgress && task.onProgress && Number.isFinite(Number(snapshot.progress))) {
       const progressDetails = { ...task.lastProgress, ...snapshot }
-      let progress = Number(snapshot.progress)
+      const progress = Number(snapshot.progress)
       if (!fromEvent && task.directoryTransfer) {
-        // 目录快照的字节数是整体进度，不能覆盖上一个事件中的单文件进度。
-        if (task.lastProgress) {
-          const fileProgress = Number(task.lastProgress.progress)
-          if (Number.isFinite(fileProgress)) progress = fileProgress
-          progressDetails.progress = progress
-          progressDetails.current = task.lastProgress.current
-          progressDetails.total = task.lastProgress.total
-        }
-        // 空文件夹的整体百分比依靠事件中的文件计数，快照无法重新计算。
-        progressDetails.overallProgress = snapshot.total === 0 && task.lastProgress?.overallProgress != null
-          ? task.lastProgress.overallProgress
-          : Number(snapshot.progress)
+        // 原生批次的事件和快照均为整体字节数，补查必须能推进丢失事件后的进度。
+        progressDetails.overallProgress = progress
         progressDetails.completedBytes = snapshot.current
         progressDetails.totalBytes = snapshot.total
       }
@@ -790,7 +778,8 @@ class SftpManager {
         })
       } else {
         task.lastProgress = payload
-        this.applyTransferSnapshot(task, { ...payload, transferId, status: 'running' }, true, true)
+        const status = [ 'scanning', 'preparing' ].includes(payload.phase) ? 'planning' : 'running'
+        this.applyTransferSnapshot(task, { ...payload, transferId, status }, true, true)
       }
     }
 
@@ -945,6 +934,13 @@ class SftpManager {
       this.applyTransferSnapshot(task, snapshot)
     }
     return snapshot
+  }
+
+  /** 禁止本窗口的新任务，拦截尚未发出的 IPC，并等待原生端完成取消和资源清理。 */
+  async cancelWindowTransfers() {
+    this.windowClosing = true
+    for (const task of this.activeTransfers.values()) task.cancelRequested = true
+    await invoke('cancel_window_file_tasks', { transferIds: [...this.activeTransfers.keys()]})
   }
 
   /**
@@ -1394,10 +1390,11 @@ class SftpManager {
    * @param {boolean} [isDirectory=false] - 调用方已知项目为目录时传入 true。
    * @param {TransferProgressCallback} [onProgress] - 接收递归删除进度事件的回调。
    * @param {ConnectionSnapshot} [connection] - 删除操作发起时捕获的会话。
+   * @param {{shouldStart?: () => boolean, onTransferId?: (id: string) => void}} [options={}] - 启动前取消校验及任务登记回调。
    * @returns {Promise<{operation: 'delete', outcome: 'deleted'|'alreadyAbsent', removedEntries: number, verifiedAbsent: true}>} 经原生端验证的删除结果。
    * @throws {Error} 当连接无效、删除失败或后端完成事件报告失败时抛出。
    */
-  async deleteRemoteItem(connectionId, remotePath, isDirectory = false, onProgress, connection = this.captureConnection(connectionId)) {
+  async deleteRemoteItem(connectionId, remotePath, isDirectory = false, onProgress, connection = this.captureConnection(connectionId), options = {}) {
     if (!this.isCurrentConnection(connectionId, connection)) {
       const error = new Error('连接已更改，未启动文件任务')
       error.code = 'ConnectionGenerationChanged'
@@ -1415,6 +1412,8 @@ class SftpManager {
       completeEvent: 'delete-complete',
       returnResult: true,
       onProgress,
+      onTransferId: options.onTransferId,
+      shouldStart: options.shouldStart,
       failureMessage: '删除失败'
     })
     if (result?.operation !== 'delete' || result.verifiedAbsent !== true
@@ -1528,7 +1527,7 @@ class SftpManager {
    */
   requireConnected(connectionId) {
     const info = this.requireConnection(connectionId)
-    if (this.pendingDisconnects.has(connectionId)) throw new Error('正在断开连接，请等待传输清理完成')
+    if (this.windowClosing || this.pendingDisconnects.has(connectionId)) throw new Error('正在关闭或断开连接，请等待文件任务清理完成')
     if (info.status !== SftpConnectionStatus.CONNECTED) throw new Error('连接未建立')
     return info
   }
@@ -1545,6 +1544,7 @@ class SftpManager {
   /** 同一 ID 重连后，旧操作不得使用新记录或新代次。 */
   isCurrentConnection(connectionId, connection) {
     return Boolean(connection?.record)
+      && !this.windowClosing
       && !this.pendingDisconnects.has(connectionId)
       && Number.isSafeInteger(connection.generation)
       && connection.generation >= 0

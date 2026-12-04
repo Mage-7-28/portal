@@ -112,6 +112,21 @@ impl LocalTransferRoot {
         })
     }
 
+    /// 使用已打开目录的身份分组，避免路径别名或扫描期间目录替换混淆暂存位置。
+    pub(crate) fn identity(&self) -> io::Result<(u64, u64)> {
+        #[cfg(unix)]
+        {
+            use cap_std::fs::MetadataExt;
+            let metadata = self.directory.dir_metadata()?;
+            Ok((metadata.dev(), metadata.ino()))
+        }
+        #[cfg(not(unix))]
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "当前平台无法获取归档目标目录身份",
+        ))
+    }
+
     /// 根目标不存在时由已打开的父目录创建；只允许合并普通目录。
     pub(crate) fn download_root(path: &Path, overwrite: bool) -> io::Result<Self> {
         let name = path
@@ -222,7 +237,7 @@ impl LocalTransferRoot {
         return validate_windows_manifest_node(&tree, Some(&self.directory), Path::new(""));
     }
 
-    /// 将已完成同步的暂存普通文件发布到目标；源必须位于私有暂存根的直接子项。
+    /// 同步并发布已写完的暂存普通文件；源必须位于私有暂存根的直接子项。
     /// 不覆盖模式使用原子 no-replace；覆盖模式不能阻止外部进程在检查后替换目标。
     pub(crate) fn publish_from(
         &self,
@@ -287,6 +302,7 @@ impl LocalTransferRoot {
             target: name.to_os_string(),
             file,
             overwrite,
+            sync_on_commit: !self.private,
             committed: false,
         })
     }
@@ -299,6 +315,7 @@ pub(crate) struct LocalDownload {
     target: OsString,
     file: File,
     overwrite: bool,
+    sync_on_commit: bool,
     committed: bool,
 }
 
@@ -308,7 +325,10 @@ impl LocalDownload {
     }
 
     pub(crate) fn commit(mut self) -> io::Result<()> {
-        self.file.sync_all()?;
+        // 私有暂存文件在 publish_from 中同步，最终发布前只同步一次。
+        if self.sync_on_commit {
+            self.file.sync_all()?;
+        }
         // rename 替换的是目标目录项，不会跟随叶子链接。失败时保留旧目标。
         if self.overwrite {
             self.parent
@@ -1142,6 +1162,35 @@ mod tests {
         )
         .unwrap();
         assert_eq!(fs::read(fixture.0.join("nested/file")).unwrap(), b"staged");
+        drop(stage);
+        assert_eq!(fs::read_dir(&fixture.0).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn staging_defers_sync_until_publish_but_direct_downloads_require_sync() {
+        let fixture = Fixture::new();
+        let root = LocalTransferRoot::open(&fixture.0).unwrap();
+        let stage = root.private_staging().unwrap();
+        let mut staged = stage
+            .root()
+            .prepare_download(Path::new("id"), false)
+            .unwrap();
+        staged.file_mut().write_all(b"new").unwrap();
+        // /dev/null 的同步会失败，用替换句柄验证暂存阶段不提前同步。
+        let unsyncable = File::open("/dev/null").unwrap();
+        assert!(unsyncable.sync_all().is_err());
+        staged.file = unsyncable;
+        staged.commit().unwrap();
+        fs::write(fixture.0.join("target"), b"old").unwrap();
+        let mut direct = root.prepare_download(Path::new("target"), true).unwrap();
+        direct.file_mut().write_all(b"bad").unwrap();
+        direct.file = File::open("/dev/null").unwrap();
+        assert!(direct.commit().is_err());
+        assert_eq!(fs::read(fixture.0.join("target")).unwrap(), b"old");
+        root.publish_from(stage.root(), Path::new("id"), Path::new("target"), true)
+            .unwrap();
+        assert_eq!(fs::read(fixture.0.join("target")).unwrap(), b"new");
         drop(stage);
         assert_eq!(fs::read_dir(&fixture.0).unwrap().count(), 1);
     }

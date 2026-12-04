@@ -2,14 +2,15 @@
 use super::{
     collect_folder_download_plan_with_progress, collect_folder_upload_plan_with_progress,
     connection_generation, download_file_to_local, emit_task_event, ensure_remote_directory,
-    is_cancelled, upload_file_to_sftp, FileTransferContext, RemoteMutationPolicy, SshConnection,
-    SshError, SshState, TransferSessionLease,
+    is_cancelled, report_scan_progress, upload_file_to_sftp, FileTransferContext,
+    RemoteMutationPolicy, SshConnection, SshError, SshState, TransferSessionLease,
 };
 use crate::local_transfer::{LocalReservationKey, LocalTransferRoot};
 use crate::scan_budget::ScanBudget;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::{HashMap, VecDeque};
+use std::cell::Cell;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
@@ -482,17 +483,43 @@ fn make_jobs(
             "当前平台无法建立经过验证的私有归档暂存区，请使用并行 SFTP".into(),
         ));
     }
-    let capability = if cfg!(unix) { capability } else { None };
-    let mut groups = std::collections::BTreeMap::<usize, Vec<PlannedFile>>::new();
+    let Some(capability) = capability.filter(|_| cfg!(unix) && request.mode != "sftp") else {
+        result.engine = "sftp".into();
+        return Ok(files.into_iter().map(FileJob::Sftp).collect());
+    };
+    let mut prefetched_counts = HashMap::<usize, usize>::new();
+    for item in result.items.iter().filter(|item| !item.is_directory) {
+        *prefetched_counts.entry(item.entry_index).or_default() += 1;
+    }
+    let mut groups = std::collections::BTreeMap::<_, Vec<PlannedFile>>::new();
+    let mut local_roots = HashMap::new();
     for file in files {
-        groups.entry(file.entry_index).or_default().push(file);
+        let local_root = if request.direction == "download" {
+            let root = Arc::as_ptr(&file.root);
+            Some(match local_roots.get(&root) {
+                Some(identity) => *identity,
+                None => {
+                    let identity = file.root.identity()?;
+                    local_roots.insert(root, identity);
+                    identity
+                }
+            })
+        } else {
+            None
+        };
+        // 下载暂存须与最终根相同；上传逐项打开各自的源，只要求远端暂存根兼容。
+        groups
+            .entry((file.remote_root.clone(), local_root))
+            .or_default()
+            .push(file);
     }
     let mut jobs = VecDeque::new();
     let mut used_archive = false;
     let mut used_sftp = result.items.iter().any(|item| !item.is_directory);
     for rows in groups.into_values() {
-        // 超大文件或元数据不足的文件单独走 SFTP，不能让同目录的小文件失去归档机会。
-        let (rows, large): (Vec<_>, Vec<_>) = rows.into_iter().partition(|file| {
+        let mut sources = HashSet::new();
+        // 超大、元数据不足或重复下载的源单独走 SFTP，保留其余小文件的归档机会。
+        let (rows, fallback): (Vec<_>, Vec<_>) = rows.into_iter().partition(|file| {
             file.size
                 .is_some_and(|size| size <= crate::archive_transfer::MAX_BLOCK_BYTES)
                 && file.stamp.size == file.size
@@ -501,22 +528,21 @@ fn make_jobs(
                     .modified
                     .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
                     .is_some()
+                && (request.direction == "upload" || sources.insert(file.source_relative.clone()))
         });
-        if !large.is_empty() {
+        if !fallback.is_empty() {
             used_sftp = true;
-            jobs.extend(large.into_iter().map(FileJob::Sftp));
+            jobs.extend(fallback.into_iter().map(FileJob::Sftp));
         }
         if rows.is_empty() {
             continue;
         }
-        let prefetched = result
-            .items
+        let entry_indices: HashSet<_> = rows.iter().map(|file| file.entry_index).collect();
+        let prefetched: usize = entry_indices
             .iter()
-            .filter(|item| !item.is_directory && item.entry_index == rows[0].entry_index)
-            .count();
-        let candidate = capability
-            .as_ref()
-            .and_then(|_| transfer_archive::manifest(&rows).ok());
+            .filter_map(|index| prefetched_counts.get(index))
+            .sum();
+        let candidate = transfer_archive::manifest(&rows).ok();
         let selected = candidate.filter(|manifest| {
             request.mode == "archive"
                 || crate::archive_transfer::should_use_archive(manifest)
@@ -527,7 +553,7 @@ fn make_jobs(
                         .sum::<u128>()
                         <= rows.len() as u128 * 256 * 1024)
         });
-        if let (Some(manifest), Some(capability)) = (selected, capability.as_ref()) {
+        if let Some(manifest) = selected {
             let gzip = transfer_archive::gzip_for(&rows, &request.compression, capability.gzip)?;
             let mut by_id: HashMap<_, _> = rows
                 .into_iter()
@@ -590,6 +616,19 @@ fn item_result(file: PlannedFile, work: Result<u64, SshError>) -> ItemResult {
     }
 }
 
+// 传输量与成功发布量分开结算，最终校验或提交失败也不能使已有进度倒退。
+fn settle_worker_bytes(
+    completed: &AtomicU64,
+    active: &mut HashMap<String, u64>,
+    worker: &str,
+    succeeded: u64,
+) {
+    completed.fetch_add(
+        active.remove(worker).unwrap_or(0).max(succeeded),
+        Ordering::Relaxed,
+    );
+}
+
 /// 每个工作者仅使用自己的会话和 SFTP 句柄；所有结果都经父任务汇总。
 pub(super) fn run_batch(
     state: &SshState,
@@ -621,6 +660,16 @@ pub(super) fn run_batch(
     let mut budget = ScanBudget::for_transfer();
     let mut archive_capability = None;
     let mut planning_error = None;
+    let scanned_entries = Cell::new(0u64);
+    report_scan_progress(
+        state,
+        &connection.id,
+        task_id,
+        &request.direction,
+        Path::new(&request.entries[0].remote_path),
+        0,
+        "preparing",
+    );
     {
         let _slot = state
             .tasks
@@ -655,6 +704,24 @@ pub(super) fn run_batch(
             }
             let checkpoint = files.len();
             let mut prefetch = None;
+            let scanned_before = scanned_entries.get();
+            let scan_progress = |path: &Path, count: usize| {
+                let count = scanned_before.saturating_add(count as u64);
+                scanned_entries.set(count);
+                report_scan_progress(
+                    state,
+                    &connection.id,
+                    task_id,
+                    &request.direction,
+                    path,
+                    count,
+                    "scanning",
+                );
+            };
+            scan_progress(
+                Path::new(&entry.remote_path),
+                usize::from(!entry.is_directory),
+            );
             let prepare = (|| -> Result<(), SshError> {
                 if request.direction == "upload" {
                     let local = Path::new(&entry.local_path);
@@ -683,7 +750,7 @@ pub(super) fn run_batch(
                         let plan = collect_folder_upload_plan_with_progress(
                             &root,
                             || is_cancelled(state, task_id),
-                            || state.tasks.heartbeat(task_id),
+                            &scan_progress,
                             |relative, stamp| {
                                 if let (Some(prefetch), Ok(remote)) = (
                                     prefetch.as_mut(),
@@ -718,7 +785,19 @@ pub(super) fn run_batch(
                         )
                     };
                     result.skipped += skipped;
+                    report_scan_progress(
+                        state,
+                        &connection.id,
+                        task_id,
+                        &request.direction,
+                        Path::new(&entry.remote_path),
+                        scanned_entries.get(),
+                        "preparing",
+                    );
                     if entry.is_directory {
+                        if is_cancelled(state, task_id) {
+                            return Err(SshError::TransferCancelled);
+                        }
                         ensure_remote_directory(
                             state,
                             &connection.id,
@@ -728,6 +807,9 @@ pub(super) fn run_batch(
                             request.overwrite,
                         )?;
                         for directory in &directories {
+                            if is_cancelled(state, task_id) {
+                                return Err(SshError::TransferCancelled);
+                            }
                             ensure_remote_directory(
                                 state,
                                 &connection.id,
@@ -740,6 +822,15 @@ pub(super) fn run_batch(
                                 ),
                                 true,
                             )?;
+                            report_scan_progress(
+                                state,
+                                &connection.id,
+                                task_id,
+                                &request.direction,
+                                directory,
+                                scanned_entries.get(),
+                                "preparing",
+                            );
                         }
                     }
                     for (relative, stamp) in members {
@@ -802,6 +893,7 @@ pub(super) fn run_batch(
                         &sftp,
                         &entry.remote_path,
                         task_id,
+                        &scan_progress,
                         |relative, remote, stamp| {
                             if let Some(prefetch) = prefetch.as_mut() {
                                 prefetch.offer(relative, remote, stamp);
@@ -814,8 +906,29 @@ pub(super) fn run_batch(
                         .map(|file| file.relative_path.clone())
                         .collect();
                     root.validate_manifest(&plan.directories, &members)?;
+                    report_scan_progress(
+                        state,
+                        &connection.id,
+                        task_id,
+                        &request.direction,
+                        Path::new(&entry.remote_path),
+                        scanned_entries.get(),
+                        "preparing",
+                    );
                     for directory in &plan.directories {
+                        if is_cancelled(state, task_id) {
+                            return Err(SshError::TransferCancelled);
+                        }
                         root.create_dir_all(directory)?;
+                        report_scan_progress(
+                            state,
+                            &connection.id,
+                            task_id,
+                            &request.direction,
+                            directory,
+                            scanned_entries.get(),
+                            "preparing",
+                        );
                     }
                     result.skipped += plan.skipped_entries;
                     for file in plan.files {
@@ -1036,14 +1149,13 @@ pub(super) fn run_batch(
                     let (lease, session, sftp, policy) = resources.as_mut().unwrap();
                     let rename_client = lease.rename_client();
                     let context = FileTransferContext { state: &state, connection: &connection, sftp, session, transfer_id: &task_id, overwrite, worker_id: Some(&worker_id), buffer: Some(&buffer), rename_client: Some(&rename_client), expected_source: Some(&file.stamp), local_cancellation: None };
-                    let mut progress = |current, _| {
+                    let progress = |current, _| {
                         let mut bytes = active_bytes.lock().unwrap();
                         bytes.insert(worker_id.clone(), current);
                         let current = completed.load(Ordering::Relaxed).saturating_add(bytes.values().copied().sum::<u64>());
-                        drop(bytes);
                         if state.tasks.progress(&task_id, current, total_bytes, &file.remote_path) {
                             let overall = total_bytes.filter(|n|*n>0).map(|n|(current as f64 / n as f64*100.0).min(99.0));
-                            emit_task_event(&state, &task_id, &format!("{direction}-progress"), json!({"id":connection.id,"transferId":task_id,"current":current,"total":total_bytes,"completedBytes":current,"totalBytes":total_bytes,"fileTotal":file_total,"fileIndex":done.load(Ordering::Relaxed),"fileName":file.relative.to_string_lossy(),"overallProgress":overall,"progress":overall.unwrap_or(0.0),"engine":"sftp"}));
+                            emit_task_event(&state, &task_id, &format!("{direction}-progress"), json!({"id":connection.id,"transferId":task_id,"phase":"transferring","current":current,"total":total_bytes,"completedBytes":current,"totalBytes":total_bytes,"fileTotal":file_total,"fileIndex":done.load(Ordering::Relaxed),"fileName":file.relative.to_string_lossy(),"overallProgress":overall,"progress":overall.unwrap_or(0.0)}));
                         }
                     };
                     if let Some((rows, _block, gzip)) = archive_job.clone() {
@@ -1062,22 +1174,23 @@ pub(super) fn run_batch(
                         if ready.is_empty() { archive_outcomes = Some(Ok(Vec::new())); return Ok(0); }
                         let block = transfer_archive::manifest(&ready)?.blocks().into_iter().next().unwrap();
                         let rows = ready;
+                        let transferred = AtomicU64::new(0);
+                        let archive_progress = |count| progress(transferred.fetch_add(count, Ordering::Relaxed).saturating_add(count), None);
                         let outcome = if direction == "upload" {
-                            transfer_archive::upload(&context, policy.as_ref().unwrap(), rows, &block, gzip)
+                            transfer_archive::upload(&context, policy.as_ref().unwrap(), rows, &block, gzip, &archive_progress)
                         } else {
-                            transfer_archive::download(&context, rows, &block, gzip)
+                            transfer_archive::download(&context, rows, &block, gzip, &archive_progress)
                         };
                         archive_outcomes = Some(outcome);
                         return Ok(0);
                     }
                     if direction == "upload" {
-                        upload_file_to_sftp(&context, policy.as_ref().unwrap(), file.root.open_source(&file.relative)?, &file.remote_path, &mut progress)
+                        upload_file_to_sftp(&context, policy.as_ref().unwrap(), file.root.open_source(&file.relative)?, &file.remote_path, &progress)
                     } else {
-                        download_file_to_local(&context, &file.remote_path, file.root.prepare_download(&file.relative, overwrite)?, &mut progress)
+                        download_file_to_local(&context, &file.remote_path, file.root.prepare_download(&file.relative, overwrite)?, &progress)
                     }
                 })).unwrap_or_else(|_| Err(SshError::FileOperationFailed("文件工作者异常退出".into())));
                 state.tasks.end_commit(&task_id, &worker_id);
-                active_bytes.lock().unwrap().remove(&worker_id);
                 let outcomes = match archive_outcomes {
                     Some(Ok(outcomes)) => outcomes,
                     Some(Err((rows, error)))
@@ -1085,6 +1198,7 @@ pub(super) fn run_batch(
                     {
                         // 尚未提交任何目标：丢弃失败暂存与通道，降级只对本块文件执行一次 SFTP。
                         resources = None;
+                        active_bytes.lock().unwrap().remove(&worker_id);
                         files
                             .lock()
                             .unwrap()
@@ -1114,6 +1228,15 @@ pub(super) fn run_batch(
                         None => vec![(file, work)],
                     },
                 };
+                {
+                    let mut bytes = active_bytes.lock().unwrap();
+                    let succeeded = outcomes
+                        .iter()
+                        .filter_map(|(_, work)| work.as_ref().ok())
+                        .copied()
+                        .sum();
+                    settle_worker_bytes(&completed, &mut bytes, &worker_id, succeeded);
+                }
                 for (file, work) in outcomes {
                     let mut item = ItemResult {
                         entry_index: file.entry_index,
@@ -1128,7 +1251,6 @@ pub(super) fn run_batch(
                     match work {
                         Ok(bytes) => {
                             item.bytes = bytes;
-                            completed.fetch_add(bytes, Ordering::Relaxed);
                         }
                         Err(error) => {
                             if !matches!(
@@ -1155,7 +1277,10 @@ pub(super) fn run_batch(
                         }
                     }
                     done.fetch_add(1, Ordering::Relaxed);
-                    let current = completed.load(Ordering::Relaxed);
+                    let bytes = active_bytes.lock().unwrap();
+                    let current = completed
+                        .load(Ordering::Relaxed)
+                        .saturating_add(bytes.values().copied().sum::<u64>());
                     if state
                         .tasks
                         .progress(&task_id, current, total_bytes, &item.remote_path)
@@ -1167,7 +1292,7 @@ pub(super) fn run_batch(
                             &state,
                             &task_id,
                             &format!("{direction}-progress"),
-                            json!({"id":connection.id,"transferId":task_id,"current":current,"total":total_bytes,"completedBytes":current,"totalBytes":total_bytes,"fileTotal":file_total,"fileIndex":done.load(Ordering::Relaxed),"fileName":item.remote_path,"overallProgress":overall,"progress":overall.unwrap_or(0.0)}),
+                            json!({"id":connection.id,"transferId":task_id,"phase":"transferring","current":current,"total":total_bytes,"completedBytes":current,"totalBytes":total_bytes,"fileTotal":file_total,"fileIndex":done.load(Ordering::Relaxed),"fileName":item.remote_path,"overallProgress":overall,"progress":overall.unwrap_or(0.0)}),
                         );
                     }
                     let _ = sender.send(item);
@@ -1227,6 +1352,29 @@ mod tests {
         }
     }
     #[test]
+    fn failed_publication_keeps_transferred_bytes_and_the_other_workers_progress() {
+        let completed = AtomicU64::new(10);
+        let mut active = HashMap::from([("a".into(), 100), ("b".into(), 20)]);
+        settle_worker_bytes(&completed, &mut active, "a", 0);
+        assert_eq!(completed.load(Ordering::Relaxed), 110);
+        assert_eq!(
+            completed.load(Ordering::Relaxed) + active.values().sum::<u64>(),
+            130
+        );
+        active.insert("a".into(), 5);
+        assert_eq!(
+            completed.load(Ordering::Relaxed) + active.values().sum::<u64>(),
+            135
+        );
+        settle_worker_bytes(&completed, &mut active, "a", 5);
+        assert_eq!(
+            completed.load(Ordering::Relaxed) + active.values().sum::<u64>(),
+            135
+        );
+        settle_worker_bytes(&completed, &mut active, "zero-callback", 7);
+        assert_eq!(completed.load(Ordering::Relaxed), 122);
+    }
+    #[test]
     fn rejects_unknown_protocol_and_injected_paths() {
         let mut row = request();
         assert!(row.validate().is_ok());
@@ -1263,6 +1411,138 @@ mod tests {
                 source_relative: format!("{index}.txt"),
             })
             .collect()
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn separately_selected_small_files_share_archive_jobs_and_keep_item_identity() {
+        for direction in ["upload", "download"] {
+            let mut files = planned_files(256);
+            for (index, file) in files.iter_mut().enumerate() {
+                file.entry_index = index;
+                file.root = Arc::new(LocalTransferRoot::open(Path::new(".")).unwrap());
+            }
+            let original = files.clone();
+            let mut request = request();
+            request.direction = direction.into();
+            let mut result = TransferResult::default();
+            let jobs = make_jobs(
+                files,
+                &request,
+                Some(crate::archive_transfer::TarCapability { gzip: true }),
+                &mut result,
+            )
+            .unwrap();
+            let mut count = 0;
+            for job in jobs {
+                let FileJob::Archive(rows, block, _) = job else {
+                    panic!("兼容的多选小文件应使用归档");
+                };
+                assert_eq!(rows.len(), block.entries.len());
+                for (file, entry) in rows.iter().zip(&block.entries) {
+                    let expected = &original[file.entry_index];
+                    assert_eq!(file.item_id, expected.item_id);
+                    assert_eq!(entry.internal_id, expected.item_id);
+                    assert_eq!(file.local_path, expected.local_path);
+                    assert_eq!(file.remote_path, expected.remote_path);
+                    assert!(Arc::ptr_eq(&file.root, &expected.root));
+                    count += 1;
+                }
+            }
+            assert_eq!(count, 256);
+            assert_eq!(result.engine, "archive");
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn archive_jobs_keep_remote_and_local_download_roots_separate() {
+        for direction in ["upload", "download"] {
+            let mut files = planned_files(768);
+            let other_root = Arc::new(LocalTransferRoot::open(Path::new("..")).unwrap());
+            for (index, file) in files.iter_mut().enumerate() {
+                file.entry_index = index;
+                if index < 256 {
+                    file.remote_root = "/other".into();
+                    file.remote_path = format!("/other/{index}.txt");
+                } else if index >= 512 {
+                    file.root = other_root.clone();
+                }
+            }
+            let mut request = request();
+            request.direction = direction.into();
+            let jobs = make_jobs(
+                files,
+                &request,
+                Some(crate::archive_transfer::TarCapability { gzip: false }),
+                &mut TransferResult::default(),
+            )
+            .unwrap();
+            let mut count = 0;
+            for job in jobs {
+                let FileJob::Archive(rows, _, _) = job else {
+                    panic!("各组均达到归档阈值");
+                };
+                assert!(rows
+                    .iter()
+                    .all(|file| file.remote_root == rows[0].remote_root));
+                if direction == "download" {
+                    assert!(rows
+                        .iter()
+                        .all(|file| Arc::ptr_eq(&file.root, &rows[0].root)));
+                }
+                count += rows.len();
+            }
+            assert_eq!(count, 768);
+        }
+    }
+
+    #[test]
+    fn explicit_sftp_mode_does_not_use_archive_even_with_a_cached_capability() {
+        let mut request = request();
+        request.mode = "sftp".into();
+        let mut result = TransferResult::default();
+        let jobs = make_jobs(
+            planned_files(256),
+            &request,
+            Some(crate::archive_transfer::TarCapability { gzip: true }),
+            &mut result,
+        )
+        .unwrap();
+        assert_eq!(jobs.len(), 256);
+        assert!(jobs.iter().all(|job| matches!(job, FileJob::Sftp(_))));
+        assert_eq!(result.engine, "sftp");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn repeated_download_sources_do_not_make_an_invalid_archive_block() {
+        let mut files = planned_files(2);
+        files[1].source_relative = files[0].source_relative.clone();
+        files[1].remote_path = files[0].remote_path.clone();
+        let mut request = request();
+        request.mode = "archive".into();
+        request.direction = "download".into();
+        let jobs = make_jobs(
+            files,
+            &request,
+            Some(crate::archive_transfer::TarCapability { gzip: false }),
+            &mut TransferResult::default(),
+        )
+        .unwrap();
+        let mut count = 0;
+        for job in jobs {
+            match job {
+                FileJob::Sftp(_) => count += 1,
+                FileJob::Archive(rows, block, _) => {
+                    let names: HashSet<_> =
+                        block.entries.iter().map(|file| &file.source_path).collect();
+                    assert_eq!(names.len(), rows.len());
+                    count += rows.len();
+                }
+            }
+        }
+        assert_eq!(count, 2);
     }
 
     #[test]

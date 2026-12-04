@@ -17,12 +17,20 @@ import { notification } from '../utils/notificationUtils.js'
 const TransferProgressProvider = ({ baseTitle, children }) => {
   const [ state, dispatch ] = useReducer(progressReducer, undefined, createInitialProgressState)
   const [ cancellingKeys, setCancellingKeys ] = useState(new Set())
+  const [ now, setNow ] = useState(Date.now)
   const stateRef = useRef(state)
   const mountedRef = useRef(false)
   const pendingCancelsRef = useRef(new Set())
   const titleUpdaterRef = useRef(null)
-  const title = formatProgressWindowTitle(baseTitle, state)
+  const title = formatProgressWindowTitle(baseTitle, state, now)
   stateRef.current = state
+
+  const hasTasks = state.order.length > 0
+  useEffect(() => {
+    if (!hasTasks) return undefined
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [hasTasks])
 
   useEffect(() => {
     mountedRef.current = true

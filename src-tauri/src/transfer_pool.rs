@@ -16,6 +16,7 @@ const IDLE_TTL: Duration = Duration::from_secs(60);
 const MAX_IDLE_TOTAL: usize = 8;
 const MAX_IDLE_PER_HOST: usize = 4;
 const REUSE_PROBE_TIMEOUT_MS: u32 = 2_000;
+const OPTIONAL_WORKER_STARTUP_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub(super) struct IdleTransferSession {
     connection: SshConnection,
@@ -140,8 +141,24 @@ fn checkout_cached_candidate_with(
     }
 }
 
-/// 包含 SFTP 子会话关闭在内均使用短超时，退出时恢复文件传输超时。
-fn with_reuse_probe_timeout<T>(mut set_timeout: impl FnMut(u32), probe: impl FnOnce() -> T) -> T {
+/// 可选扩容的所有建连阶段共用截止时间，避免耗尽预算后把 0 传成无限等待。
+fn checkout_timeout(deadline: Option<Instant>) -> Result<u32, SshError> {
+    let Some(deadline) = deadline else {
+        return Ok(DEFAULT_TIMEOUT_MS as u32);
+    };
+    let remaining = deadline
+        .checked_duration_since(Instant::now())
+        .filter(|remaining| !remaining.is_zero())
+        .ok_or_else(|| SshError::ConnectionFailed("可选工作会话初始化已超时".into()))?;
+    Ok(remaining.as_millis().clamp(1, DEFAULT_TIMEOUT_MS as u128) as u32)
+}
+
+/// 包含 SFTP 子会话关闭在内均使用指定短超时，退出时恢复文件传输超时。
+fn with_session_timeout<T>(
+    timeout: u32,
+    mut set_timeout: impl FnMut(u32),
+    probe: impl FnOnce() -> T,
+) -> T {
     struct RestoreTimeout<F: FnMut(u32)>(F);
     impl<F: FnMut(u32)> Drop for RestoreTimeout<F> {
         fn drop(&mut self) {
@@ -149,7 +166,7 @@ fn with_reuse_probe_timeout<T>(mut set_timeout: impl FnMut(u32), probe: impl FnO
         }
     }
 
-    set_timeout(REUSE_PROBE_TIMEOUT_MS);
+    set_timeout(timeout);
     let _restore = RestoreTimeout(set_timeout);
     probe()
 }
@@ -177,7 +194,7 @@ impl TransferSessionLease {
         connection: &SshConnection,
         task_id: &str,
     ) -> Result<Self, SshError> {
-        Self::checkout_for(state, connection, task_id, "")
+        Self::checkout_for(state, connection, task_id, "", None)
     }
 
     pub(super) fn checkout_worker(
@@ -186,7 +203,26 @@ impl TransferSessionLease {
         task_id: &str,
         worker_id: &str,
     ) -> Result<Self, SshError> {
-        Self::checkout_for(state, connection, task_id, worker_id)
+        Self::checkout_for(state, connection, task_id, worker_id, None)
+    }
+
+    /// 扩容失败可由原工作者接替；TCP、SSH 和 SFTP 初始化共用短预算。
+    pub(super) fn checkout_optional_worker(
+        state: &SshState,
+        connection: &SshConnection,
+        task_id: &str,
+        worker_id: &str,
+    ) -> Result<Self, SshError> {
+        let deadline = Instant::now() + OPTIONAL_WORKER_STARTUP_TIMEOUT;
+        let mut lease = Self::checkout_for(state, connection, task_id, worker_id, Some(deadline))?;
+        let session = lease.session();
+        let sftp = with_session_timeout(
+            checkout_timeout(Some(deadline))?,
+            |timeout| session.lock().unwrap().set_timeout(timeout),
+            || lease.sftp(),
+        )?;
+        drop(sftp);
+        Ok(lease)
     }
 
     fn checkout_for(
@@ -194,6 +230,7 @@ impl TransferSessionLease {
         connection: &SshConnection,
         task_id: &str,
         worker_id: &str,
+        startup_deadline: Option<Instant>,
     ) -> Result<Self, SshError> {
         let (generation, endpoint) = capture_checkout_endpoint(state, &connection.id, task_id)?;
         let host = server_key(endpoint);
@@ -237,7 +274,11 @@ impl TransferSessionLease {
                         let Ok(session) = entry.session.lock() else {
                             return false;
                         };
-                        with_reuse_probe_timeout(
+                        let Ok(timeout) = checkout_timeout(startup_deadline) else {
+                            return false;
+                        };
+                        with_session_timeout(
+                            timeout.min(REUSE_PROBE_TIMEOUT_MS),
                             |timeout| session.set_timeout(timeout),
                             || match entry.sftp.as_ref() {
                                 Some(sftp) => sftp.stat(Path::new(".")).is_ok(),
@@ -267,17 +308,18 @@ impl TransferSessionLease {
         let entry = match entry {
             Some(entry) => entry,
             None => {
-                let tcp =
-                    crate::transfer_connect::connect(endpoint, Duration::from_secs(30), || {
-                        state.tasks.cancelled_worker(task_id, worker_id)
-                    })
-                    .map_err(|error| {
-                        if error.kind() == ErrorKind::Interrupted {
-                            SshError::TransferCancelled
-                        } else {
-                            SshError::ConnectionFailed(error.to_string())
-                        }
-                    })?;
+                let tcp = crate::transfer_connect::connect(
+                    endpoint,
+                    Duration::from_millis(checkout_timeout(startup_deadline)? as u64),
+                    || state.tasks.cancelled_worker(task_id, worker_id),
+                )
+                .map_err(|error| {
+                    if error.kind() == ErrorKind::Interrupted {
+                        SshError::TransferCancelled
+                    } else {
+                        SshError::ConnectionFailed(error.to_string())
+                    }
+                })?;
                 let socket = tcp.try_clone()?;
                 if !state
                     .tasks
@@ -294,12 +336,14 @@ impl TransferSessionLease {
                 let mut session =
                     Session::new().map_err(|e| SshError::ConnectionFailed(e.to_string()))?;
                 session.set_tcp_stream(tcp);
-                session.set_timeout(30_000);
+                session.set_timeout(checkout_timeout(startup_deadline)?);
                 session
                     .handshake()
                     .map_err(|e| SshError::HandshakeFailed(e.to_string()))?;
                 verify_host_key(connection, &host_key_info(&session)?)?;
+                session.set_timeout(checkout_timeout(startup_deadline)?);
                 authenticate(&session, connection)?;
+                session.set_timeout(DEFAULT_TIMEOUT_MS as u32);
                 session.set_keepalive(true, KEEPALIVE_INTERVAL_SECS);
                 IdleTransferSession {
                     connection: connection.clone(),
@@ -434,9 +478,9 @@ impl Drop for TransferSessionLease {
 #[cfg(test)]
 mod tests {
     use super::{
-        capture_checkout_endpoint, checkout_cached_candidate_with, idle_capacity_available,
-        same_pool_identity, server_key, with_reuse_probe_timeout, IdleTransferSession,
-        SshConnection, SshError, SshState, TransferSessionLease,
+        capture_checkout_endpoint, checkout_cached_candidate_with, checkout_timeout,
+        idle_capacity_available, same_pool_identity, server_key, with_session_timeout,
+        IdleTransferSession, SshConnection, SshError, SshState, TransferSessionLease,
     };
     use crate::transfer_tasks::TransferTasks;
     use ssh2::Session;
@@ -810,15 +854,19 @@ mod tests {
     fn reuse_probe_restores_timeout_on_success_failure_and_unwind() {
         for succeeds in [true, false] {
             let calls = RefCell::new(Vec::new());
-            let result =
-                with_reuse_probe_timeout(|timeout| calls.borrow_mut().push(timeout), || succeeds);
+            let result = with_session_timeout(
+                2_000,
+                |timeout| calls.borrow_mut().push(timeout),
+                || succeeds,
+            );
             assert_eq!(result, succeeds);
             assert_eq!(*calls.borrow(), [2_000, 30_000]);
         }
 
         let calls = RefCell::new(Vec::new());
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            with_reuse_probe_timeout(
+            with_session_timeout(
+                2_000,
                 |timeout| calls.borrow_mut().push(timeout),
                 || panic!("probe failed"),
             );
@@ -832,7 +880,8 @@ mod tests {
         let session = Session::new().unwrap();
         session.set_timeout(30_000);
         for succeeds in [true, false] {
-            let result = with_reuse_probe_timeout(
+            let result = with_session_timeout(
+                2_000,
                 |timeout| session.set_timeout(timeout),
                 || {
                     assert_eq!(session.timeout(), 2_000);
@@ -841,6 +890,60 @@ mod tests {
             );
             assert_eq!(result, succeeds);
             assert_eq!(session.timeout(), 30_000);
+        }
+    }
+
+    #[test]
+    fn optional_checkout_budget_never_becomes_an_unlimited_timeout() {
+        let now = Instant::now();
+        assert!(checkout_timeout(Some(now - Duration::from_millis(1))).is_err());
+        assert_eq!(checkout_timeout(None).unwrap(), 30_000);
+        let remaining = checkout_timeout(Some(now + Duration::from_secs(2))).unwrap();
+        assert!((1..=2_000).contains(&remaining));
+    }
+
+    #[test]
+    fn optional_checkout_stops_a_silent_ssh_peer_within_the_shared_budget() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let endpoint = listener.local_addr().unwrap();
+        let state = SshState::default();
+        state
+            .connection_generations
+            .lock()
+            .unwrap()
+            .insert("connection".into(), 7);
+        state
+            .connection_endpoints
+            .lock()
+            .unwrap()
+            .insert("connection".into(), endpoint);
+        state
+            .tasks
+            .register("window", "slow-delete", "connection", 7, "host")
+            .unwrap();
+        let _slot = state
+            .tasks
+            .acquire_worker("slow-delete", "delete-1")
+            .unwrap();
+        let started = Instant::now();
+        let result = TransferSessionLease::checkout_for(
+            &state,
+            &connection("example.com"),
+            "slow-delete",
+            "delete-1",
+            Some(started + Duration::from_millis(100)),
+        );
+        assert!(result.is_err());
+        assert!(started.elapsed() < Duration::from_secs(2));
+        match listener.accept() {
+            Ok((mut peer, _)) => {
+                peer.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+                let mut received = Vec::new();
+                peer.read_to_end(&mut received).unwrap();
+            }
+            // 调度延迟耗尽预算时，不应为了验证回收而阻塞在尚未连接的监听器上。
+            Err(error) => assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock),
         }
     }
 

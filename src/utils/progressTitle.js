@@ -24,9 +24,10 @@ const percentage = value => Math.max(0, Math.min(100, Math.round(Number(value) |
  * 文件夹优先使用总体进度和总字节数；扫描尚未结束时不展示虚假的百分比。
  *
  * @param {Object} task - 进度总线中的单个活动任务。
+ * @param {number} [now=Date.now()] - 用于计算持续用时的当前时间戳。
  * @returns {string} 不含路径和凭据、适合原生标题或取消菜单的进度摘要。
  */
-export const formatProgressTask = task => {
+export const formatProgressTask = (task, now = Date.now()) => {
   const directory = task.operation === 'upload-directory' || task.operation === 'download-directory'
   const transfer = directory || task.operation === 'upload' || task.operation === 'download'
   const folderTotal = positiveCount(task.folderQueueTotal)
@@ -37,25 +38,30 @@ export const formatProgressTask = task => {
   const current = currentValue == null ? NaN : Number(currentValue)
   const total = totalValue == null ? NaN : Number(totalValue)
   const unknownTotal = transfer && totalValue === null && task.status !== 'queued' && task.status !== 'starting'
-  const scanning = directory && folderTotal === 0 && progress < 100 && !(Number.isFinite(current) && current > 0)
+  const phase = task.phase || task.status
+  const scanning = phase === 'scanning' || (!task.phase && directory && folderTotal === 0 && progress < 100 && !(Number.isFinite(current) && current > 0))
+  const phaseLabels = { queued: '正在排队', starting: '正在连接', preparing: '正在准备目录', cleaning: '正在清理文件夹', refreshing: '正在刷新目录' }
+  const phaseLabel = phaseLabels[phase]
   const parts = [
-    `${ operationLabels[task.operation] || '正在处理' }${ scanning || unknownTotal ? '' : ` ${ progress }%` }`
+    `${ operationLabels[task.operation] || '正在处理' }${ scanning || unknownTotal || phaseLabel ? '' : ` ${ progress }%` }`
   ]
-  if (scanning) parts.push('正在扫描文件夹')
+  if (scanning) parts.push(`正在扫描 · 已扫描 ${ positiveCount(task.scannedEntries) } 项`)
+  else if (phaseLabel) parts.push(phaseLabel)
   const queueTotal = positiveCount(task.queueTotal)
   if (queueTotal > 1) parts.push(`第 ${ Math.min(positiveCount(task.queueIndex) + 1, queueTotal) }/${ queueTotal } 项`)
-  if (directory && folderTotal > 0) {
+  if (!scanning && !phaseLabel && folderTotal > 0) {
     parts.push(`文件 ${ Math.min(positiveCount(task.folderQueueIndex) + 1, folderTotal) }/${ folderTotal }`)
   }
-  if (!scanning && Number.isFinite(current) && Number.isFinite(total) && total > 0 && current >= 0) {
+  if (!scanning && !phaseLabel && Number.isFinite(current) && Number.isFinite(total) && total > 0 && current >= 0) {
     parts.push(`${ formatFileSize(Math.min(current, total)) } / ${ formatFileSize(total) }`)
-  } else if (!scanning && unknownTotal && Number.isFinite(current) && current >= 0) {
+  } else if (!scanning && !phaseLabel && unknownTotal && Number.isFinite(current) && current >= 0) {
     parts.push(formatFileSize(current))
   }
   const fileName = compactText(task.fileName, 32)
   if (fileName) parts.push(fileName)
   const message = compactText(task.message, 24)
-  if (message && !scanning) parts.push(message)
+  if (message && !scanning && !phaseLabel) parts.push(message)
+  if (Number.isFinite(task.startedAt)) parts.push(`已用时 ${ Math.max(0, Math.floor((now - task.startedAt) / 1000)) }s`)
   return parts.join(' · ')
 }
 
@@ -64,13 +70,14 @@ export const formatProgressTask = task => {
  *
  * @param {string} baseTitle - 不含进度的窗口原始标题。
  * @param {Object} state - 当前窗口独立的进度状态。
+ * @param {number} [now=Date.now()] - 当前时间戳。
  * @returns {string} 包含活动任务数量和固定当前任务的原生窗口标题。
  */
-export const formatProgressWindowTitle = (baseTitle, state) => {
+export const formatProgressWindowTitle = (baseTitle, state, now = Date.now()) => {
   const task = getCurrentProgress(state)
   if (!task) return baseTitle
   const count = state.order.filter(key => state.tasks[key]).length
-  return `${ count > 1 ? `${ count } 个任务 · ` : '' }${ formatProgressTask(task) } — ${ baseTitle }`
+  return `${ count > 1 ? `${ count } 个任务 · ` : '' }${ formatProgressTask(task, now) } — ${ baseTitle }`
 }
 
 /**

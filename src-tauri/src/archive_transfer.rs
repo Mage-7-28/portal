@@ -7,7 +7,7 @@ use flate2::{read::MultiGzDecoder, write::GzEncoder, Compression};
 use ssh2::{Channel, ErrorCode, Session};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::File;
-use std::io::{self, Read, Write};
+use std::io::{self, BufWriter, Read, Write};
 use std::path::{Component, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
@@ -753,25 +753,22 @@ impl Write for ChunkWriter<'_> {
             return Ok(0);
         }
         let count = data.len().min(CHUNK_BYTES);
-        let mut chunk = data[..count].to_vec();
-        loop {
-            if self.stopped.load(Ordering::Acquire) || (self.cancel)() {
-                return Err(io::Error::new(io::ErrorKind::Interrupted, "归档写入已取消"));
-            }
-            match self.sender.try_send(chunk) {
-                Ok(()) => return Ok(count),
-                Err(TrySendError::Full(pending)) => {
-                    chunk = pending;
-                    thread::sleep(PUMP_PAUSE);
-                }
-                Err(TrySendError::Disconnected(_)) => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::BrokenPipe,
-                        "SSH 归档通道已关闭",
-                    ))
-                }
-            }
+        // Interrupted 会被标准读写适配器自动重试，取消必须返回不可重试错误。
+        if self.stopped.load(Ordering::Acquire) || (self.cancel)() {
+            return Err(io::Error::new(
+                io::ErrorKind::ConnectionAborted,
+                "归档写入已取消",
+            ));
         }
+        // pump 独占接收端；退出时丢弃接收端，取消或错误均会唤醒被背压阻塞的生产者。
+        self.sender.send(data[..count].to_vec()).map_err(|_| {
+            if self.stopped.load(Ordering::Acquire) || (self.cancel)() {
+                io::Error::new(io::ErrorKind::ConnectionAborted, "归档写入已取消")
+            } else {
+                io::Error::new(io::ErrorKind::BrokenPipe, "SSH 归档通道已关闭")
+            }
+        })?;
+        Ok(count)
     }
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
@@ -792,7 +789,10 @@ impl Read for ChunkReader<'_> {
         }
         loop {
             if self.stopped.load(Ordering::Acquire) || (self.cancel)() {
-                return Err(io::Error::new(io::ErrorKind::Interrupted, "归档读取已取消"));
+                return Err(io::Error::new(
+                    io::ErrorKind::ConnectionAborted,
+                    "归档读取已取消",
+                ));
             }
             if self.position < self.current.len() {
                 let count = buffer.len().min(self.current.len() - self.position);
@@ -816,13 +816,21 @@ impl Read for ChunkReader<'_> {
 struct CancelReader<'a, R> {
     inner: R,
     cancel: &'a (dyn Fn() -> bool + Sync),
+    progress: &'a (dyn Fn(u64) + Sync),
 }
 impl<R: Read> Read for CancelReader<'_, R> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         if (self.cancel)() {
-            return Err(io::Error::new(io::ErrorKind::Interrupted, "归档读取已取消"));
+            return Err(io::Error::new(
+                io::ErrorKind::ConnectionAborted,
+                "归档读取已取消",
+            ));
         }
-        self.inner.read(buffer)
+        let count = self.inner.read(buffer)?;
+        if count > 0 {
+            (self.progress)(count as u64);
+        }
+        Ok(count)
     }
 }
 
@@ -831,6 +839,7 @@ fn produce_tar<W: Write>(
     block: &ManifestBlock,
     cancel: &(dyn Fn() -> bool + Sync),
     open: &(dyn Fn(&ManifestEntry) -> io::Result<File> + Sync),
+    progress: &(dyn Fn(u64) + Sync),
 ) -> Result<W, ArchiveTransferError> {
     for entry in &block.entries {
         cancelled(cancel)?;
@@ -860,6 +869,7 @@ fn produce_tar<W: Write>(
         let source = CancelReader {
             inner: &mut limited,
             cancel,
+            progress,
         };
         if let Err(error) = builder.append_data(&mut header, &entry.internal_id, source) {
             cancelled(cancel)?;
@@ -880,6 +890,37 @@ fn produce_tar<W: Write>(
     })
 }
 
+fn produce_upload<W: Write>(
+    output: W,
+    block: &ManifestBlock,
+    gzip: bool,
+    cancel: &(dyn Fn() -> bool + Sync),
+    open: &(dyn Fn(&ManifestEntry) -> io::Result<File> + Sync),
+    progress: &(dyn Fn(u64) + Sync),
+) -> Result<(), ArchiveTransferError> {
+    let output = BufWriter::with_capacity(2 * CHUNK_BYTES, output);
+    let mut output = if gzip {
+        let encoder = GzEncoder::new(output, Compression::default());
+        let encoder = produce_tar(tar::Builder::new(encoder), block, cancel, open, progress)?;
+        encoder.finish().map_err(|error| {
+            if cancel() {
+                ArchiveTransferError::Cancelled
+            } else {
+                error.into()
+            }
+        })?
+    } else {
+        produce_tar(tar::Builder::new(output), block, cancel, open, progress)?
+    };
+    output.flush().map_err(|error| {
+        if cancel() {
+            ArchiveTransferError::Cancelled
+        } else {
+            error.into()
+        }
+    })
+}
+
 /// 将可信普通文件句柄组成归档，远端仅解到调用方预先创建的私有平铺暂存目录。
 /// 若失败，调用方必须删除整个暂存区；不能提交任何已有暂存文件。
 pub(crate) fn upload_block(
@@ -889,6 +930,7 @@ pub(crate) fn upload_block(
     gzip: bool,
     cancel: &(dyn Fn() -> bool + Sync),
     open: &(dyn Fn(&ManifestEntry) -> io::Result<File> + Sync),
+    progress: &(dyn Fn(u64) + Sync),
 ) -> Result<(), ArchiveTransferError> {
     cancelled(cancel)?;
     let stage = shell_quote(stage_dir)?;
@@ -903,20 +945,7 @@ pub(crate) fn upload_block(
                 stopped: &stopped,
                 cancel,
             };
-            if gzip {
-                let encoder = GzEncoder::new(output, Compression::default());
-                let encoder = produce_tar(tar::Builder::new(encoder), block, cancel, open)?;
-                encoder.finish().map_err(|error| {
-                    if cancel() {
-                        ArchiveTransferError::Cancelled
-                    } else {
-                        error.into()
-                    }
-                })?;
-            } else {
-                produce_tar(tar::Builder::new(output), block, cancel, open)?;
-            }
-            Ok(())
+            produce_upload(output, block, gzip, cancel, open, progress)
         });
         let result = pump(
             session,
@@ -1097,6 +1126,185 @@ mod tests {
     }
 
     #[test]
+    fn archive_source_reports_only_successfully_read_payload_bytes() {
+        let bytes = std::sync::atomic::AtomicU64::new(0);
+        let progress = |count| {
+            bytes.fetch_add(count, Ordering::Relaxed);
+        };
+        let mut source = CancelReader {
+            inner: Cursor::new(b"payload"),
+            cancel: &|| false,
+            progress: &progress,
+        };
+        assert_eq!(source.read(&mut [0; 3]).unwrap(), 3);
+        assert_eq!(bytes.load(Ordering::Relaxed), 3);
+        source.read_to_end(&mut Vec::new()).unwrap();
+        assert_eq!(bytes.load(Ordering::Relaxed), 7);
+        source.cancel = &|| true;
+        assert!(source.read(&mut [0]).is_err());
+        assert_eq!(bytes.load(Ordering::Relaxed), 7);
+    }
+
+    #[test]
+    fn upload_coalesces_small_tar_writes_without_losing_the_final_chunk() {
+        let fixture = Fixture::new();
+        let source = fixture.0.join("source");
+        std::fs::write(&source, [b'x'; 1024]).unwrap();
+        let stamp = SourceStamp::from_local_metadata(&std::fs::metadata(&source).unwrap()).unwrap();
+        let block = block(
+            (0..256)
+                .map(|index| {
+                    let mut entry = item(&format!("source-{index}"), &format!("f{index}"), 1024);
+                    entry.stamp = stamp;
+                    entry
+                })
+                .collect(),
+        );
+        for gzip in [false, true] {
+            let payload_bytes = std::sync::atomic::AtomicU64::new(0);
+            let stopped = AtomicBool::new(false);
+            let (sender, receiver) = mpsc::sync_channel(2);
+            let chunks = thread::scope(|scope| {
+                let producer = scope.spawn(|| {
+                    produce_upload(
+                        ChunkWriter {
+                            sender,
+                            stopped: &stopped,
+                            cancel: &|| false,
+                        },
+                        &block,
+                        gzip,
+                        &|| false,
+                        &|_| File::open(&source),
+                        &|count| {
+                            payload_bytes.fetch_add(count, Ordering::Relaxed);
+                        },
+                    )
+                });
+                let chunks: Vec<_> = receiver.into_iter().collect();
+                producer.join().unwrap().unwrap();
+                chunks
+            });
+            let bytes: Vec<u8> = chunks.concat();
+            assert_eq!(
+                payload_bytes.load(Ordering::Relaxed),
+                256 * 1024,
+                "只统计有效载荷，不计 tar 头和填充"
+            );
+            assert!(chunks.len() <= bytes.len().div_ceil(CHUNK_BYTES) + 1);
+            let input: Box<dyn Read> = if gzip {
+                Box::new(MultiGzDecoder::new(Cursor::new(bytes)))
+            } else {
+                Box::new(Cursor::new(bytes))
+            };
+            let mut archive = tar::Archive::new(input);
+            let mut count = 0;
+            for file in archive.entries().unwrap() {
+                let mut file = file.unwrap();
+                assert_eq!(file.path().unwrap().to_str().unwrap(), format!("f{count}"));
+                let mut bytes = Vec::new();
+                file.read_to_end(&mut bytes).unwrap();
+                assert_eq!(bytes, [b'x'; 1024]);
+                count += 1;
+            }
+            assert_eq!(count, 256);
+        }
+    }
+
+    #[test]
+    fn upload_propagates_final_flush_errors() {
+        struct FailFlush;
+        impl Write for FailFlush {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Err(io::Error::new(io::ErrorKind::BrokenPipe, "flush failed"))
+            }
+        }
+        let fixture = Fixture::new();
+        let source = fixture.0.join("source");
+        std::fs::write(&source, b"abc").unwrap();
+        let mut entry = item("source", "f0", 3);
+        entry.stamp =
+            SourceStamp::from_local_metadata(&std::fs::metadata(&source).unwrap()).unwrap();
+        let block = block(vec![entry]);
+        for gzip in [false, true] {
+            assert!(matches!(
+                produce_upload(FailFlush, &block, gzip, &|| false, &|_| File::open(&source), &|_| {}),
+                Err(ArchiveTransferError::Io(error)) if error.kind() == io::ErrorKind::BrokenPipe
+            ));
+        }
+    }
+
+    #[test]
+    fn cancelled_upload_unblocks_a_full_queue_when_the_pump_exits() {
+        let stopped = AtomicBool::new(false);
+        let (sender, receiver) = mpsc::sync_channel(1);
+        sender.send(vec![0]).unwrap();
+        let (entered, ready) = mpsc::sync_channel(1);
+        thread::scope(|scope| {
+            let writer = scope.spawn(|| {
+                let mut output = ChunkWriter {
+                    sender,
+                    stopped: &stopped,
+                    cancel: &|| false,
+                };
+                entered.send(()).unwrap();
+                output.write(b"x")
+            });
+            ready.recv().unwrap();
+            stopped.store(true, Ordering::Release);
+            drop(receiver);
+            assert_eq!(
+                writer.join().unwrap().unwrap_err().kind(),
+                io::ErrorKind::ConnectionAborted
+            );
+        });
+    }
+
+    #[test]
+    fn cancelled_archive_io_is_not_retried_by_standard_adapters() {
+        let stopped = AtomicBool::new(true);
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let mut writer = ChunkWriter {
+            sender,
+            stopped: &stopped,
+            cancel: &|| false,
+        };
+        assert_eq!(
+            writer.write(b"x").unwrap_err().kind(),
+            io::ErrorKind::ConnectionAborted
+        );
+        let mut buffered = BufWriter::new(writer);
+        buffered.write_all(b"x").unwrap();
+        assert_eq!(
+            buffered.flush().unwrap_err().kind(),
+            io::ErrorKind::ConnectionAborted
+        );
+        let mut reader = ChunkReader {
+            receiver,
+            current: Vec::new(),
+            position: 0,
+            stopped: &stopped,
+            cancel: &|| false,
+        };
+        assert_eq!(
+            reader.read(&mut [0]).unwrap_err().kind(),
+            io::ErrorKind::ConnectionAborted
+        );
+        let mut source = CancelReader {
+            inner: Cursor::new(b"x"),
+            cancel: &|| true,
+            progress: &|_| {},
+        };
+        assert_eq!(
+            source.read(&mut [0]).unwrap_err().kind(),
+            io::ErrorKind::ConnectionAborted
+        );
+    }
+
+    #[test]
     fn upload_uses_flattened_ids_and_rechecks_open_handle_stamp() {
         let fixture = Fixture::new();
         let source = fixture.0.join("real name");
@@ -1105,9 +1313,13 @@ mod tests {
         let mut entry = item("real name", "f00", 3);
         entry.stamp = stamp;
         let block = block(vec![entry.clone()]);
-        let output = produce_tar(tar::Builder::new(Vec::new()), &block, &|| false, &|_| {
-            File::open(&source)
-        })
+        let output = produce_tar(
+            tar::Builder::new(Vec::new()),
+            &block,
+            &|| false,
+            &|_| File::open(&source),
+            &|_| {},
+        )
         .unwrap();
         let mut archive = tar::Archive::new(Cursor::new(output));
         let mut files = archive.entries().unwrap();
@@ -1119,9 +1331,13 @@ mod tests {
         assert!(files.next().is_none());
         std::fs::write(&source, b"changed-size").unwrap();
         assert!(matches!(
-            produce_tar(tar::Builder::new(Vec::new()), &block, &|| false, &|_| {
-                File::open(&source)
-            }),
+            produce_tar(
+                tar::Builder::new(Vec::new()),
+                &block,
+                &|| false,
+                &|_| { File::open(&source) },
+                &|_| {}
+            ),
             Err(ArchiveTransferError::SourceChanged(_))
         ));
     }
@@ -1158,6 +1374,7 @@ mod tests {
             &block(vec![entry]),
             &|| false,
             &|_| File::open(&source),
+            &|_| {},
         );
         assert!(matches!(
             result,
@@ -1269,7 +1486,7 @@ mod tests {
         };
         assert_eq!(
             writer.write(b"x").unwrap_err().kind(),
-            io::ErrorKind::Interrupted
+            io::ErrorKind::ConnectionAborted
         );
         let mut reader = ChunkReader {
             receiver,
@@ -1280,7 +1497,7 @@ mod tests {
         };
         assert_eq!(
             reader.read(&mut [0]).unwrap_err().kind(),
-            io::ErrorKind::Interrupted
+            io::ErrorKind::ConnectionAborted
         );
     }
 

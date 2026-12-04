@@ -363,7 +363,8 @@ pub fn run() {
             ssh::ack_ssh_terminal_output,
             ssh::close_ssh_terminal,
             ssh::get_transfer_statuses,
-            ssh::cancel_transfer
+            ssh::cancel_transfer,
+            ssh::cancel_window_file_tasks
         ])
         .on_window_event(|window, event| {
             let menu_state = window.state::<window_menu::MenuWindowState>();

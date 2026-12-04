@@ -63,6 +63,10 @@ impl ScanBudget {
         Ok(())
     }
 
+    pub(crate) fn entries(&self) -> usize {
+        self.entries
+    }
+
     pub(crate) fn record(&mut self, path: &Path) -> Result<(), String> {
         self.check()?;
         let bytes = path.as_os_str().as_encoded_bytes().len();

@@ -1729,6 +1729,21 @@ html,
   pointer-events: none;
 }
 
+.server-workspace-closing {
+  display: grid;
+  place-items: center;
+  background: var(--portal-geek-surface-2);
+}
+
+.server-workspace-closing > .ant-card {
+  width: min(380px, calc(100% - 32px));
+}
+
+.server-workspace-closing p {
+  margin-bottom: 0;
+  color: var(--portal-geek-text-muted);
+}
+
 .server-workspace-horizontal,
 .server-workspace-vertical {
   width: 100%;

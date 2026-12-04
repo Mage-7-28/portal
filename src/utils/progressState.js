@@ -58,6 +58,7 @@ export const progressReducer = (state, action) => {
     const task = {
       ...previous,
       ...payload,
+      startedAt: previous?.startedAt ?? Date.now(),
       taskId: payload.taskId || previous?.taskId,
       maskId: payload.maskId || previous?.maskId
     }

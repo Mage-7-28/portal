@@ -273,9 +273,10 @@ function FileBrowserPanel({
    *
    * @param {'delete'|'rename'} operation - 当前远程变更操作类型。
    * @param {string} fileName - 进度区域展示的文件或目录名称。
+   * @param {(() => Promise<void>)|undefined} onCancel - 停止本次操作及未启动项目。
    * @returns {OperationStatus} 发布开始、更新和关闭事件的操作状态对象。
    */
-  const createOperationStatus = (operation, fileName) => {
+  const createOperationStatus = (operation, fileName, onCancel) => {
     const progressIds = createProgressIds(`file-operation-${ operation }`)
     /**
      * 向当前窗口发布操作进度的统一载荷。
@@ -292,6 +293,7 @@ function FileBrowserPanel({
         fileName,
         progress,
         message,
+        onCancel,
         ...details
       })
     }
@@ -1361,6 +1363,7 @@ function FileBrowserPanel({
         const fileIndex = Number(payload.fileIndex)
         const fileTotal = Number(payload.fileTotal)
         PubSubBusinessKeyEnum.SEND_MASK({
+          ...payload,
           ...progressIds,
           progress: Math.round(Number(progress) || 0),
           fileName: payload.fileName || `${ entries.length } 个项目`,
@@ -1436,7 +1439,7 @@ function FileBrowserPanel({
    * @param {RemoteEntry} entry - 要删除的远程文件或目录条目。
    * @param {OperationStatus} status - 发布删除进度的操作状态对象。
    * @param {{connectionId: string, path: string, connection: Object}} target - 发起删除时捕获的远程目录和会话。
-   * @param {{queueIndex?: number, queueTotal?: number, showBatchPosition?: boolean}} [options={}] - 批量删除进度配置。
+   * @param {{queueIndex?: number, queueTotal?: number, showBatchPosition?: boolean, context?: Object}} [options={}] - 批量位置及取消控制。
    * @returns {Promise<Object>} 原生端已验证的删除结果。
    * @throws {Error} 当远程删除失败或连接不可用时抛出。
    */
@@ -1468,6 +1471,7 @@ function FileBrowserPanel({
             : operationMessage,
           {
             phase,
+            scannedEntries: payload.scannedEntries,
             fileName: currentItem,
             queueIndex: showBatchPosition
               ? queueIndex
@@ -1479,7 +1483,11 @@ function FileBrowserPanel({
           }
         )
       },
-      target.connection
+      target.connection,
+      {
+        shouldStart: options.context?.isCurrent,
+        onTransferId: options.context?.registerTransferId
+      }
     )
   }
 
@@ -1510,11 +1518,20 @@ function FileBrowserPanel({
       return
     }
 
-    const status = createOperationStatus('delete', entry.name)
+    let batch
+    const status = createOperationStatus('delete', entry.name, () => batch?.cancel())
     let refreshStarted = false
     status.start(entry.isDirectory ? '正在删除文件夹及其内容...' : '正在删除文件...')
     try {
-      const result = await deleteRemoteEntry(entry, status, target)
+      batch = runTransferBatch([entry], (job, context) => deleteRemoteEntry(job, status, target, { context }), {
+        concurrency: 1,
+        isCurrent: () => isCurrentOperationTarget(target),
+        cancelTransfer: id => sftpManager.cancelTransfer(id)
+      })
+      const outcomes = await batch.promise
+      const result = outcomes.succeeded[0]?.value
+      if (!result) throw outcomes.failed[0]?.error || outcomes.unknown[0]?.error
+        || { code: 'TransferCancelled', message: '删除已取消' }
       if (isCurrentOperationTarget(target)) status.update(92, '正在刷新目录...', { phase: 'refreshing' })
       refreshStarted = true
       const refresh = await refreshDirectoryAfterMutation(target)
@@ -1571,11 +1588,13 @@ function FileBrowserPanel({
     if (!accepted || !isCurrentOperationTarget(target)) return false
     onConfirmed?.()
 
-    const status = createOperationStatus('delete', `${ entries.length } 个项目`)
+    let batch
+    const status = createOperationStatus('delete', `${ entries.length } 个项目`, () => batch?.cancel())
     status.start(`正在删除 ${ entries.length } 个项目...`)
     let refreshStarted = false
     try {
       const progresses = Array(entries.length).fill(0)
+      const scanned = Array(entries.length).fill(0)
       const entryIndexes = new Map(entries.map((entry, index) => [ entry, index ]))
       let progressTotal = 0
       let finished = 0
@@ -1589,22 +1608,25 @@ function FileBrowserPanel({
         status.update(Math.round(progress), `正在删除：${ finished }/${ entries.length } 项已结束`, {
           fileName,
           phase,
+          scannedEntries: scanned.reduce((total, count) => total + count, 0),
           queueIndex: finished,
           queueTotal: entries.length,
           pendingCount: Math.max(entries.length - finished, 0)
         })
       }
-      const batch = runTransferBatch(entries, async (entry, context) => {
+      batch = runTransferBatch(entries, async (entry, context) => {
         const itemStatus = {
           update: (progress, _message, details = {}) => {
+            if (Number.isFinite(details.scannedEntries)) scanned[context.index] = details.scannedEntries
             setProgress(context.index, Math.max(0, Math.min(100, Number(progress) || 0)))
             publishBatchProgress(details.fileName || entry.name, details.phase)
           }
         }
-        return deleteRemoteEntry(entry, itemStatus, target)
+        return deleteRemoteEntry(entry, itemStatus, target, { context })
       }, {
         concurrency: 4,
         isCurrent: () => isCurrentOperationTarget(target),
+        cancelTransfer: id => sftpManager.cancelTransfer(id),
         onOutcome: (_state, outcome) => {
           const index = entryIndexes.get(outcome.job)
           if (index !== undefined) setProgress(index, 100)

@@ -40,7 +40,7 @@ use transfer_pool::{IdleTransferSession, TransferSessionLease};
 
 // SSH 建连默认超时、文件传输缓冲、保活间隔和并发传输上限。
 const DEFAULT_TIMEOUT_MS: u64 = 30_000;
-const TRANSFER_BUFFER_SIZE: usize = 64 * 1024;
+const TRANSFER_BUFFER_SIZE: usize = 256 * 1024;
 const KEEPALIVE_INTERVAL_SECS: u32 = 30;
 // 目录大小统计最多同时使用 4 个独立工作会话，兼顾速度与远端 SSH 会话压力。
 const MAX_CONCURRENT_DIRECTORY_SIZE_WORKERS: usize = 4;
@@ -601,6 +601,30 @@ struct RemoteDeleteTarget {
     display_path: String,
     /// 是否为目录；目录需要在文件删除后逆序清理。
     is_directory: bool,
+}
+
+/// 文件工作者只领取未执行的项目；首次失败后等待已发出的操作结束。
+struct RemoteDeleteQueue<'a> {
+    pending: std::slice::Iter<'a, RemoteDeleteTarget>,
+    completed: usize,
+    error: Option<SshError>,
+}
+
+impl<'a> RemoteDeleteQueue<'a> {
+    fn new(files: &'a [RemoteDeleteTarget]) -> Self {
+        Self {
+            pending: files.iter(),
+            completed: 0,
+            error: None,
+        }
+    }
+
+    fn fail(&mut self, error: SshError) {
+        // 并发操作的结果不确定时，不能被另一项明确的权限拒绝遮蔽。
+        if self.error.is_none() || matches!(error, SshError::TransferOutcomeUnknown(_)) {
+            self.error = Some(error);
+        }
+    }
 }
 
 // 文件上传和下载共享的上下文，保证两条传输路径使用相同的连接与取消语义。
@@ -2261,6 +2285,35 @@ fn display_relative_path(relative_path: &Path) -> String {
         .join("/")
 }
 
+/// 扫描计数保存在快照中，事件丢失后仍可恢复；未知总量不生成百分比。
+fn report_scan_progress(
+    state: &SshState,
+    connection_id: &str,
+    task_id: &str,
+    direction: &str,
+    path: &Path,
+    scanned_entries: u64,
+    phase: &str,
+) {
+    let name = remote_delete_display_path(path);
+    state.tasks.heartbeat(task_id);
+    if state
+        .tasks
+        .progress_with_phase(task_id, scanned_entries, None, &name, phase)
+    {
+        emit_task_event(
+            state,
+            task_id,
+            &format!("{direction}-progress"),
+            json!({
+                "id": connection_id, "transferId": task_id, "operationId": task_id,
+                "phase": phase, "scannedEntries": scanned_entries, "fileName": name,
+                "progress": 0, "current": 0, "total": null
+            }),
+        );
+    }
+}
+
 /// 预扫描本地目录，建立不跟随符号链接的上传计划。
 #[cfg(test)]
 fn collect_folder_upload_plan(
@@ -2268,13 +2321,13 @@ fn collect_folder_upload_plan(
     cancelled: impl Fn() -> bool,
     progressed: impl Fn(),
 ) -> Result<FolderUploadPlan, SshError> {
-    collect_folder_upload_plan_with_progress(local_root, cancelled, progressed, |_, _| {})
+    collect_folder_upload_plan_with_progress(local_root, cancelled, |_, _| progressed(), |_, _| {})
 }
 
 fn collect_folder_upload_plan_with_progress(
     local_root: &LocalTransferRoot,
     cancelled: impl Fn() -> bool,
-    progressed: impl Fn(),
+    progressed: impl Fn(&Path, usize),
     mut discovered: impl FnMut(&Path, SourceStamp),
 ) -> Result<FolderUploadPlan, SshError> {
     let mut plan = FolderUploadPlan {
@@ -2297,10 +2350,10 @@ fn collect_folder_upload_plan_with_progress(
                 return Err(SshError::TransferCancelled);
             }
             let entry = entry?;
-            progressed();
             budget
                 .record(&directory.join(entry.file_name()))
                 .map_err(SshError::ReadDirFailed)?;
+            progressed(&directory.join(entry.file_name()), budget.entries());
             entries.push(entry);
         }
         entries.sort_by_key(|entry| entry.file_name());
@@ -2317,7 +2370,7 @@ fn collect_folder_upload_plan_with_progress(
                     relative_path.display()
                 ))
             })?;
-            progressed();
+            progressed(&relative_path, budget.entries());
             budget.check().map_err(SshError::ReadDirFailed)?;
 
             if metadata.file_type().is_symlink() {
@@ -2361,7 +2414,7 @@ fn bounded_remote_entries(
     budget: &Mutex<ScanBudget>,
     cancelled: impl Fn() -> bool,
 ) -> Result<Vec<(PathBuf, ssh2::FileStat)>, ssh2::Error> {
-    bounded_remote_entries_with_progress(sftp, path, budget, cancelled, || {})
+    bounded_remote_entries_with_progress(sftp, path, budget, cancelled, |_, _| {})
 }
 
 fn bounded_remote_entries_with_progress(
@@ -2369,7 +2422,7 @@ fn bounded_remote_entries_with_progress(
     path: &Path,
     budget: &Mutex<ScanBudget>,
     cancelled: impl Fn() -> bool,
-    progressed: impl Fn(),
+    progressed: impl Fn(&Path, usize),
 ) -> Result<Vec<(PathBuf, ssh2::FileStat)>, ssh2::Error> {
     // 使用客户端本地错误码，避免被目录统计当作可忽略的 SFTP 权限错误。
     let failure = |message: &'static str| ssh2::Error::new(ErrorCode::Session(-34), message);
@@ -2386,7 +2439,6 @@ fn bounded_remote_entries_with_progress(
             .map_err(|_| failure("目录扫描超过120秒总时限，请缩小操作范围"))?;
         match directory.readdir() {
             Ok((name, stat)) => {
-                progressed();
                 if name == Path::new(".") || name == Path::new("..") {
                     continue;
                 }
@@ -2398,13 +2450,14 @@ fn bounded_remote_entries_with_progress(
                     return Err(failure("远端目录包含不安全的项目名称"));
                 }
                 let child = path.join(name);
-                budget
-                    .lock()
-                    .map_err(|_| failure("扫描预算锁已损坏"))?
-                    .record(&child)
-                    .map_err(|_| {
+                let count = {
+                    let mut budget = budget.lock().map_err(|_| failure("扫描预算锁已损坏"))?;
+                    budget.record(&child).map_err(|_| {
                         failure("目录扫描超过条目、路径内存、深度或120秒预算，请缩小操作范围")
                     })?;
+                    budget.entries()
+                };
+                progressed(&child, count);
                 entries.push((child, stat));
             }
             // ssh2::File::readdir 使用 LIBSSH2_ERROR_FILE 表示目录结束。
@@ -2455,6 +2508,7 @@ fn collect_folder_download_plan_with_progress(
     sftp: &Sftp,
     remote_path: &str,
     transfer_id: &str,
+    progressed: impl Fn(&Path, usize),
     mut discovered: impl FnMut(&Path, &str, SourceStamp),
 ) -> Result<FolderDownloadPlan, SshError> {
     let normalized_root = remote_path.replace('\\', "/");
@@ -2487,7 +2541,7 @@ fn collect_folder_download_plan_with_progress(
             Path::new(&directory),
             &budget,
             || is_cancelled(state, transfer_id),
-            || state.tasks.heartbeat(transfer_id),
+            &progressed,
         )
         .map_err(|error| {
             if is_cancelled(state, transfer_id) {
@@ -2521,7 +2575,7 @@ fn collect_folder_download_plan_with_progress(
                 }
             };
             // READDIR 通常已包含完整属性；只在服务器省略类型时补一次 LSTAT。
-            let child_stat = match if listed_stat.perm.is_some() {
+            let child_stat = match if listed_stat.perm.is_some_and(|mode| mode & 0o170000 != 0) {
                 Ok(listed_stat)
             } else {
                 sftp.lstat(Path::new(&child_remote_path))
@@ -3114,6 +3168,18 @@ fn remote_delete_display_path(path: &Path) -> String {
         .unwrap_or_else(|| path.to_string_lossy().to_string())
 }
 
+/// 列表缺少类型位时才补充 lstat；该结果仅用于扫描，变更前仍重新校验路径。
+fn remote_delete_entry_is_directory(
+    listed: Option<ssh2::FileStat>,
+    lookup: impl FnOnce() -> Result<ssh2::FileStat, ssh2::Error>,
+) -> Result<bool, ssh2::Error> {
+    listed
+        .filter(|stat| stat.perm.is_some_and(|mode| mode & 0o170000 != 0))
+        .map(Ok)
+        .unwrap_or_else(lookup)
+        .map(|stat| stat.is_dir())
+}
+
 /// 预扫描远程目录并生成“文件优先、目录逆序”的删除计划。
 fn collect_remote_delete_plan(
     state: &SshState,
@@ -3123,16 +3189,20 @@ fn collect_remote_delete_plan(
     remote_path: &Path,
     operation_id: Option<&str>,
 ) -> Result<Vec<RemoteDeleteTarget>, SshError> {
-    // lstat 不递归扫描当时的链接；实际操作前仍需核验路径类型和符号链接边界。
+    // 根路径先检查；子项目来自已校验目录的列表，实际删除前再逐项校验父路径。
+    policy
+        .validate_parent(sftp, remote_path)
+        .map_err(SshError::FileOperationFailed)?;
     let mut pending = vec![(
         remote_path.to_path_buf(),
         remote_delete_display_path(remote_path),
+        None,
     )];
     let mut files = Vec::new();
     let mut directories = Vec::new();
     let budget = Mutex::new(ScanBudget::for_transfer());
 
-    while let Some((path, display_path)) = pending.pop() {
+    while let Some((path, display_path, listed)) = pending.pop() {
         if operation_id.is_some_and(|id| is_cancelled(state, id)) {
             return Err(SshError::TransferCancelled);
         }
@@ -3141,11 +3211,8 @@ fn collect_remote_delete_plan(
             .map_err(|_| SshError::ReadDirFailed("扫描预算锁已损坏".to_string()))?
             .check()
             .map_err(SshError::ReadDirFailed)?;
-        policy
-            .validate_parent(sftp, &path)
-            .map_err(SshError::FileOperationFailed)?;
-        let stat = match sftp.lstat(&path) {
-            Ok(stat) => stat,
+        let is_directory = match remote_delete_entry_is_directory(listed, || sftp.lstat(&path)) {
+            Ok(is_directory) => is_directory,
             // 其他客户端可能已经删除了该项目。由于目标状态已经达到，
             // 不需要再把它加入处理计划。
             Err(error) if is_sftp_missing_path(&error) => continue,
@@ -3161,7 +3228,7 @@ fn collect_remote_delete_plan(
         if let Some(id) = operation_id {
             state.tasks.heartbeat(id);
         }
-        if !stat.is_dir() {
+        if !is_directory {
             files.push(RemoteDeleteTarget {
                 path,
                 display_path,
@@ -3184,9 +3251,17 @@ fn collect_remote_delete_plan(
             &path,
             &budget,
             || operation_id.is_some_and(|id| is_cancelled(state, id)),
-            || {
+            |path, count| {
                 if let Some(id) = operation_id {
-                    state.tasks.heartbeat(id);
+                    report_scan_progress(
+                        state,
+                        connection_id,
+                        id,
+                        "delete",
+                        path,
+                        count as u64,
+                        "scanning",
+                    );
                 }
             },
         )
@@ -3198,7 +3273,7 @@ fn collect_remote_delete_plan(
             ))
         })?;
 
-        for (listed_path, _) in entries {
+        for (listed_path, stat) in entries {
             let name = listed_path.file_name().ok_or_else(|| {
                 SshError::FileOperationFailed(format!(
                     "无法识别远程文件夹“{}”中的项目名称",
@@ -3209,7 +3284,11 @@ fn collect_remote_delete_plan(
                 continue;
             }
             let child_name = name.to_string_lossy();
-            pending.push((path.join(name), format!("{display_path}/{child_name}")));
+            pending.push((
+                path.join(name),
+                format!("{display_path}/{child_name}"),
+                Some(stat),
+            ));
         }
     }
 
@@ -3243,11 +3322,16 @@ fn delete_progress(
     } else {
         percentage_with_empty_value(item_index.saturating_add(1) as u64, item_total as u64, 0)
     };
-    if !state.tasks.progress(
+    if !state.tasks.progress_with_phase(
         operation_id,
-        item_index as u64,
+        if phase == "deleting" {
+            item_index.saturating_add(1) as u64
+        } else {
+            item_index as u64
+        },
         Some(item_total as u64),
-        &format!("{phase}:{file_name}"),
+        file_name,
+        phase,
     ) {
         return;
     }
@@ -3299,21 +3383,226 @@ fn delete_mutation_error(
     SshError::FileOperationFailed(format!("{action}“{}”失败: {error}", target.path.display()))
 }
 
-/// 执行已生成的远程删除计划，并对并发删除保持幂等。
-fn delete_remote_path(
+/// 删除单项；远端变更在锁外执行，只同步已确认的数量和不确定状态。
+fn delete_remote_target(
     state: &SshState,
     connection_id: &str,
     sftp: &Sftp,
-    policy: &RemoteMutationPolicy,
+    target: &RemoteDeleteTarget,
+    operation_id: &str,
+    delete_result: &Mutex<DeleteTaskResult>,
+) -> Result<(), SshError> {
+    if is_cancelled(state, operation_id) {
+        return Err(SshError::TransferCancelled);
+    }
+    match sftp.lstat(&target.path) {
+        // 已由其他客户端删除的子树，无需再检查不存在的父目录。
+        Err(error) if is_sftp_missing_path(&error) => {
+            state.tasks.heartbeat(operation_id);
+            return Ok(());
+        }
+        Err(error) => {
+            mark_ssh_error_if_connection_lost(state, connection_id, &error);
+            let mut result = delete_result.lock().unwrap();
+            if result.removed_entries > 0 && is_connection_loss(&error) {
+                result.outcome = "unknown";
+                return Err(SshError::TransferOutcomeUnknown(format!(
+                    "删除期间连接中断，目标状态待核对；{error}"
+                )));
+            }
+            return Err(SshError::FileOperationFailed(error.to_string()));
+        }
+        Ok(_) => {}
+    }
+    state.tasks.heartbeat(operation_id);
+    // 目录自身的完整校验已包含所有父目录，不能再信任预扫描的路径状态。
+    let policy = RemoteMutationPolicy;
+    if target.is_directory {
+        policy.validate_directory(sftp, &target.path)
+    } else {
+        policy.validate_parent(sftp, &target.path)
+    }
+    .map_err(SshError::FileOperationFailed)?;
+    if is_cancelled(state, operation_id) {
+        return Err(SshError::TransferCancelled);
+    }
+    let result = if target.is_directory {
+        sftp.rmdir(&target.path)
+    } else {
+        sftp.unlink(&target.path)
+    };
+    if let Err(error) = result {
+        if is_sftp_missing_path(&error) {
+            state.tasks.heartbeat(operation_id);
+            return Ok(());
+        }
+        mark_ssh_error_if_connection_lost(state, connection_id, &error);
+        return Err(delete_mutation_error(
+            target,
+            &error,
+            &mut delete_result.lock().unwrap(),
+        ));
+    }
+    let mut result = delete_result.lock().unwrap();
+    result.removed_entries = result.removed_entries.saturating_add(1);
+    drop(result);
+    state.tasks.heartbeat(operation_id);
+    Ok(())
+}
+
+fn process_remote_delete_files(
+    queue: &Mutex<RemoteDeleteQueue<'_>>,
+    cancelled: impl Fn() -> bool,
+    mut delete: impl FnMut(&RemoteDeleteTarget) -> Result<(), SshError>,
+    progress: impl Fn(&RemoteDeleteTarget, usize),
+) {
+    loop {
+        let target = {
+            let mut queue = queue.lock().unwrap();
+            if queue.error.is_some() {
+                return;
+            }
+            if cancelled() {
+                queue.fail(SshError::TransferCancelled);
+                return;
+            }
+            let Some(target) = queue.pending.next() else {
+                return;
+            };
+            target
+        };
+        let outcome = delete(target);
+        let mut queue = queue.lock().unwrap();
+        match outcome {
+            Ok(()) => {
+                let index = queue.completed;
+                queue.completed += 1;
+                // 按确认顺序发布进度，避免并发事件让进度条倒退。
+                progress(target, index);
+            }
+            Err(error) => {
+                queue.fail(error);
+                return;
+            }
+        }
+    }
+}
+
+/// 扫描会话参与文件删除；额外会话只取空闲名额，避免持有父名额时循环等待。
+fn delete_remote_files(
+    state: &SshState,
+    connection: &SshConnection,
+    sftp: &Sftp,
+    files: &[RemoteDeleteTarget],
+    operation_id: &str,
+    delete_result: &Mutex<DeleteTaskResult>,
+) -> Result<(), SshError> {
+    let queue = Mutex::new(RemoteDeleteQueue::new(files));
+    let work = |sftp: &Sftp| {
+        process_remote_delete_files(
+            &queue,
+            || is_cancelled(state, operation_id),
+            |target| {
+                delete_remote_target(
+                    state,
+                    &connection.id,
+                    sftp,
+                    target,
+                    operation_id,
+                    delete_result,
+                )
+            },
+            |target, index| {
+                delete_progress(
+                    state,
+                    &connection.id,
+                    Some(operation_id),
+                    &target.display_path,
+                    index,
+                    files.len(),
+                    "deleting",
+                )
+            },
+        );
+    };
+    // 小目录顺序处理，只有足够多的项目才值得建立额外的 SSH 会话。
+    let worker_count = files.len().div_ceil(64).min(4);
+    thread::scope(|scope| {
+        let mut workers = Vec::new();
+        for index in 1..worker_count {
+            let work = &work;
+            let queue = &queue;
+            if let Ok(worker) = thread::Builder::new()
+                .name(format!("sftp-delete-{index}"))
+                .spawn_scoped(scope, move || {
+                    let worker_id = format!("delete-{index}");
+                    let Ok(_slot) = state.tasks.try_acquire_worker(operation_id, &worker_id) else {
+                        return;
+                    };
+                    {
+                        let queue = queue.lock().unwrap();
+                        if queue.error.is_some() || queue.pending.len() == 0 {
+                            return;
+                        }
+                    }
+                    // 扩容失败时由原会话继续处理，不能因此让原本可删除的项目失败。
+                    let Ok(mut lease) = TransferSessionLease::checkout_optional_worker(
+                        state,
+                        connection,
+                        operation_id,
+                        &worker_id,
+                    ) else {
+                        return;
+                    };
+                    let Ok(sftp) = lease.sftp() else {
+                        return;
+                    };
+                    work(&sftp);
+                    if queue.lock().unwrap().error.is_none() && !is_cancelled(state, operation_id) {
+                        lease.reuse_on_success();
+                    }
+                })
+            {
+                workers.push(worker);
+            }
+        }
+        work(sftp);
+        for worker in workers {
+            if worker.join().is_err() {
+                delete_result.lock().unwrap().outcome = "unknown";
+                queue
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .fail(SshError::TransferOutcomeUnknown(
+                        "删除工作者异常退出，结果待刷新核对".into(),
+                    ));
+            }
+        }
+    });
+    match queue
+        .into_inner()
+        .unwrap_or_else(|error| error.into_inner())
+        .error
+    {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
+}
+
+/// 文件全部结束后再逆序清理目录，保持已有项目缺失时的幂等行为。
+fn delete_remote_path(
+    state: &SshState,
+    connection: &SshConnection,
+    sftp: &Sftp,
     remote_path: &Path,
-    operation_id: Option<&str>,
-    delete_result: &mut DeleteTaskResult,
+    operation_id: &str,
+    delete_result: &Mutex<DeleteTaskResult>,
 ) -> Result<(), SshError> {
     let root_name = remote_delete_display_path(remote_path);
     delete_progress(
         state,
-        connection_id,
-        operation_id,
+        &connection.id,
+        Some(operation_id),
         &root_name,
         0,
         0,
@@ -3321,151 +3610,57 @@ fn delete_remote_path(
     );
     let plan = collect_remote_delete_plan(
         state,
-        connection_id,
+        &connection.id,
         sftp,
-        policy,
+        &RemoteMutationPolicy,
         remote_path,
-        operation_id,
+        Some(operation_id),
     )?;
-    let file_total = plan.iter().filter(|target| !target.is_directory).count();
-    let mut file_index = 0usize;
-    let mut cleaning_started = false;
-
-    for target in plan.iter() {
-        if operation_id.is_some_and(|id| is_cancelled(state, id)) {
-            return Err(SshError::TransferCancelled);
-        }
-        match sftp.lstat(&target.path) {
-            // 已由其他客户端删除的子树，无需再检查不存在的父目录。
-            Err(error) if is_sftp_missing_path(&error) => {
-                if let Some(id) = operation_id {
-                    state.tasks.heartbeat(id);
-                }
-                if !target.is_directory {
-                    delete_progress(
-                        state,
-                        connection_id,
-                        operation_id,
-                        &target.display_path,
-                        file_index,
-                        file_total,
-                        "deleting",
-                    );
-                    file_index = file_index.saturating_add(1);
-                }
-                continue;
-            }
-            Err(error) => {
-                mark_ssh_error_if_connection_lost(state, connection_id, &error);
-                if delete_result.removed_entries > 0 && is_connection_loss(&error) {
-                    delete_result.outcome = "unknown";
-                    return Err(SshError::TransferOutcomeUnknown(format!(
-                        "删除期间连接中断，目标状态待核对；{error}"
-                    )));
-                }
-                return Err(SshError::FileOperationFailed(error.to_string()));
-            }
-            Ok(_) => {}
-        }
-        if let Some(id) = operation_id {
-            state.tasks.heartbeat(id);
-        }
-        // 扫描和删除之间可能有其他客户端操作；不能仅信任预扫描的父路径。
-        policy
-            .validate_parent(sftp, &target.path)
-            .map_err(SshError::FileOperationFailed)?;
-        if target.is_directory {
-            policy
-                .validate_directory(sftp, &target.path)
-                .map_err(SshError::FileOperationFailed)?;
-        }
-        if target.is_directory && !cleaning_started {
-            delete_progress(
-                state,
-                connection_id,
-                operation_id,
-                &target.display_path,
-                file_index,
-                file_total,
-                "cleaning",
-            );
-            cleaning_started = true;
-        }
-        let result = if target.is_directory {
-            sftp.rmdir(&target.path)
-        } else {
-            sftp.unlink(&target.path)
-        };
-        if let Err(error) = result {
-            if is_sftp_missing_path(&error) {
-                if let Some(id) = operation_id {
-                    state.tasks.heartbeat(id);
-                }
-                if !target.is_directory {
-                    delete_progress(
-                        state,
-                        connection_id,
-                        operation_id,
-                        &target.display_path,
-                        file_index,
-                        file_total,
-                        "deleting",
-                    );
-                    file_index = file_index.saturating_add(1);
-                }
-                continue;
-            }
-            mark_ssh_error_if_connection_lost(state, connection_id, &error);
-            return Err(delete_mutation_error(target, &error, delete_result));
-        }
-        delete_result.removed_entries = delete_result.removed_entries.saturating_add(1);
-        if let Some(id) = operation_id {
-            state.tasks.heartbeat(id);
-        }
-        if !target.is_directory {
-            delete_progress(
-                state,
-                connection_id,
-                operation_id,
-                &target.display_path,
-                file_index,
-                file_total,
-                "deleting",
-            );
-            file_index = file_index.saturating_add(1);
-        }
+    let file_total = plan.partition_point(|target| !target.is_directory);
+    let (files, directories) = plan.split_at(file_total);
+    delete_remote_files(state, connection, sftp, files, operation_id, delete_result)?;
+    if let Some(target) = directories.first() {
+        delete_progress(
+            state,
+            &connection.id,
+            Some(operation_id),
+            &target.display_path,
+            file_total,
+            file_total,
+            "cleaning",
+        );
+    }
+    for target in directories {
+        delete_remote_target(
+            state,
+            &connection.id,
+            sftp,
+            target,
+            operation_id,
+            delete_result,
+        )?;
     }
     Ok(())
 }
 
-/// 为后台删除线程创建 SFTP 子会话并执行递归删除。
+/// 复用任务租约中的 SFTP 子会话，执行递归删除并验证根路径。
 fn run_delete(
     state: &SshState,
-    session: &Arc<Mutex<Session>>,
-    connection_id: &str,
+    connection: &SshConnection,
+    lease: &mut TransferSessionLease,
     remote_path: &str,
     operation_id: &str,
 ) -> Result<(), SshError> {
-    let mut delete_result = DeleteTaskResult::new();
+    let delete_result = Mutex::new(DeleteTaskResult::new());
     let result = (|| {
-        let policy = RemoteMutationPolicy;
-        let session = session
-            .lock()
-            .map_err(|_| SshError::SftpFailed("会话锁已损坏".to_string()))?;
-        let sftp = session.sftp().map_err(|error| {
-            mark_ssh_error_if_connection_lost(state, connection_id, &error);
-            SshError::SftpFailed(error.to_string())
-        })?;
-        drop(session);
-
+        let sftp = lease.sftp()?;
         delete_remote_path(
             state,
-            connection_id,
+            connection,
             &sftp,
-            &policy,
             Path::new(remote_path),
-            Some(operation_id),
-            &mut delete_result,
+            operation_id,
+            &delete_result,
         )?;
         state.tasks.heartbeat(operation_id);
         // 仅验证根路径，不再完整扫描一次目录树。
@@ -3473,15 +3668,15 @@ fn run_delete(
             Ok(_) => Ok(false),
             Err(error) if is_sftp_missing_path(&error) => Ok(true),
             Err(error) => {
-                mark_ssh_error_if_connection_lost(state, connection_id, &error);
+                mark_ssh_error_if_connection_lost(state, &connection.id, &error);
                 Err(error.to_string())
             }
         };
-        delete_result.verify_absence(absent)
+        delete_result.lock().unwrap().verify_absence(absent)
     })();
     state.tasks.set_result(
         operation_id,
-        serde_json::to_value(&delete_result).expect("删除结果可序列化"),
+        serde_json::to_value(delete_result.into_inner().unwrap()).expect("删除结果可序列化"),
     );
     result
 }
@@ -5878,7 +6073,7 @@ fn remote_source_stamp(stat: &ssh2::FileStat) -> Result<SourceStamp, SshError> {
         .transpose()?;
     Ok(SourceStamp::new(stat.size, modified))
 }
-/// 已知长度、元数据和远端关闭均验证通过后，才同步并提交本地临时文件。
+/// 验证长度、元数据和远端关闭后才提交本地文件；私有暂存在最终发布时同步。
 fn download_file_to_local<F>(
     context: &FileTransferContext<'_>,
     remote_path: &str,
@@ -5971,6 +6166,35 @@ pub fn cancel_transfer(
     transfer_id: String,
 ) -> Option<TaskSnapshot> {
     state.tasks.cancel(window.label(), &transfer_id)
+}
+
+/// 关闭窗口前取消该窗口所有文件任务，并等待暂存清理和工作者退出。
+#[tauri::command]
+pub async fn cancel_window_file_tasks(
+    state: State<'_, SshState>,
+    window: WebviewWindow,
+    transfer_ids: Vec<String>,
+) -> Result<(), SshError> {
+    let state = state.inner().clone();
+    let owner = window.label().to_owned();
+    run_blocking_command(move || {
+        cancel_window_file_tasks_blocking(state, owner, transfer_ids);
+        Ok(())
+    })
+    .await
+}
+
+fn cancel_window_file_tasks_blocking(state: SshState, owner: String, transfer_ids: Vec<String>) {
+    {
+        let mut windows = state.window_generations.lock().unwrap();
+        *windows.entry(owner.clone()).or_default() += 1;
+        // IPC 可能仍在等待原生登记，先记录取消墓碑，不能让迟到启动越过关闭等待。
+        for id in transfer_ids {
+            state.tasks.cancel(&owner, &id);
+        }
+        state.tasks.cancel_matching(Some(&owner), None);
+    }
+    state.tasks.wait_for_cleanup(Some(&owner), None);
 }
 
 /// 批量上传、下载共用同一原生入口；前端只登记父任务，文件调度完全由后端控制。
@@ -6182,11 +6406,10 @@ fn launch_file_task(
                     return Err(SshError::TransferCancelled);
                 }
                 worker_state.tasks.running(&thread_id);
-                let session = lease.session();
                 let result = match operation {
                     FileTaskOperation::Batch(_) => unreachable!("批量任务已交由协调器处理"),
                     FileTaskOperation::Delete(remote) => {
-                        run_delete(&worker_state, &session, &connection.id, &remote, &thread_id)
+                        run_delete(&worker_state, &connection, &mut lease, &remote, &thread_id)
                             .map(|_| "删除成功".into())
                     }
                 };
@@ -6434,6 +6657,216 @@ fn uuid_fallback() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn delete_stat(perm: Option<u32>) -> ssh2::FileStat {
+        ssh2::FileStat {
+            size: None,
+            uid: None,
+            gid: None,
+            perm,
+            atime: None,
+            mtime: None,
+        }
+    }
+
+    #[test]
+    fn deletion_scan_reuses_listed_types_without_extra_metadata_requests() {
+        for (mode, directory) in [(0o40777, true), (0o100666, false), (0o120777, false)] {
+            assert_eq!(
+                remote_delete_entry_is_directory(Some(delete_stat(Some(mode))), || {
+                    panic!("目录列表已有类型时不应重复查询")
+                })
+                .unwrap(),
+                directory
+            );
+        }
+    }
+
+    #[test]
+    fn deletion_scan_reads_metadata_when_listed_type_is_missing() {
+        for listed in [
+            None,
+            Some(delete_stat(None)),
+            Some(delete_stat(Some(0o777))),
+        ] {
+            let mut calls = 0;
+            assert!(remote_delete_entry_is_directory(listed, || {
+                calls += 1;
+                Ok(delete_stat(Some(0o40755)))
+            })
+            .unwrap());
+            assert_eq!(calls, 1);
+        }
+        let error = remote_delete_entry_is_directory(None, || {
+            Err(ssh2::Error::new(ErrorCode::SFTP(3), "Permission denied"))
+        })
+        .unwrap_err();
+        assert_eq!(error.code(), ErrorCode::SFTP(3));
+    }
+
+    fn delete_targets(count: usize) -> Vec<RemoteDeleteTarget> {
+        (0..count)
+            .map(|index| RemoteDeleteTarget {
+                path: PathBuf::from(format!("/workspace/{index}")),
+                display_path: index.to_string(),
+                is_directory: false,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn deletion_workers_share_files_without_duplicates_and_preserve_progress_order() {
+        let files = delete_targets(16);
+        let queue = Mutex::new(RemoteDeleteQueue::new(&files));
+        let started = std::sync::Barrier::new(2);
+        let removed = Mutex::new(Vec::new());
+        let progress = Mutex::new(Vec::new());
+        thread::scope(|scope| {
+            for _ in 0..2 {
+                scope.spawn(|| {
+                    let mut first = true;
+                    process_remote_delete_files(
+                        &queue,
+                        || false,
+                        |target| {
+                            if first {
+                                first = false;
+                                started.wait();
+                            }
+                            removed.lock().unwrap().push(target.path.clone());
+                            Ok(())
+                        },
+                        |_, index| progress.lock().unwrap().push(index),
+                    );
+                });
+            }
+        });
+        let queue = queue.into_inner().unwrap();
+        assert!(queue.error.is_none());
+        assert_eq!(queue.completed, files.len());
+        let mut removed = removed.into_inner().unwrap();
+        removed.sort();
+        removed.dedup();
+        assert_eq!(removed.len(), files.len());
+        assert_eq!(
+            progress.into_inner().unwrap(),
+            (0..files.len()).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn deletion_failure_stops_new_files_and_keeps_completed_progress() {
+        let files = delete_targets(3);
+        let queue = Mutex::new(RemoteDeleteQueue::new(&files));
+        let mut calls = 0;
+        process_remote_delete_files(
+            &queue,
+            || false,
+            |_| {
+                calls += 1;
+                if calls == 2 {
+                    Err(SshError::PermissionDenied("服务器拒绝删除".into()))
+                } else {
+                    Ok(())
+                }
+            },
+            |_, _| {},
+        );
+        let queue = queue.into_inner().unwrap();
+        assert_eq!(calls, 2);
+        assert_eq!(queue.completed, 1);
+        assert_eq!(queue.pending.len(), 1);
+        assert!(matches!(queue.error, Some(SshError::PermissionDenied(_))));
+    }
+
+    #[test]
+    fn deletion_records_in_flight_success_after_another_worker_fails() {
+        let files = delete_targets(3);
+        let queue = Mutex::new(RemoteDeleteQueue::new(&files));
+        let (started_tx, started_rx) = std::sync::mpsc::sync_channel(1);
+        let (finish_tx, finish_rx) = std::sync::mpsc::sync_channel(1);
+        thread::scope(|scope| {
+            let queue_ref = &queue;
+            let worker = scope.spawn(move || {
+                process_remote_delete_files(
+                    queue_ref,
+                    || false,
+                    |_| {
+                        started_tx.send(()).unwrap();
+                        finish_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+                        Ok(())
+                    },
+                    |_, index| assert_eq!(index, 0),
+                );
+            });
+            started_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+            process_remote_delete_files(
+                &queue,
+                || false,
+                |_| Err(SshError::PermissionDenied("服务器拒绝删除".into())),
+                |_, _| panic!("被拒绝的项目不能计入已完成数量"),
+            );
+            finish_tx.send(()).unwrap();
+            worker.join().unwrap();
+        });
+        let queue = queue.into_inner().unwrap();
+        assert_eq!(queue.completed, 1);
+        assert_eq!(queue.pending.len(), 1);
+        assert!(matches!(queue.error, Some(SshError::PermissionDenied(_))));
+    }
+
+    #[test]
+    fn deletion_cancellation_prevents_new_remote_operations() {
+        let files = delete_targets(1);
+        let queue = Mutex::new(RemoteDeleteQueue::new(&files));
+        process_remote_delete_files(
+            &queue,
+            || true,
+            |_| panic!("取消后不能继续删除"),
+            |_, _| panic!("取消后不能增加已完成数量"),
+        );
+        let queue = queue.into_inner().unwrap();
+        assert_eq!(queue.completed, 0);
+        assert!(matches!(queue.error, Some(SshError::TransferCancelled)));
+    }
+
+    #[test]
+    fn deletion_in_flight_unknown_result_takes_precedence_over_a_refusal() {
+        let files = delete_targets(3);
+        let queue = Mutex::new(RemoteDeleteQueue::new(&files));
+        let started = std::sync::Barrier::new(2);
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                process_remote_delete_files(
+                    &queue,
+                    || false,
+                    |_| {
+                        started.wait();
+                        Err(SshError::PermissionDenied("服务器拒绝删除".into()))
+                    },
+                    |_, _| {},
+                );
+            });
+            process_remote_delete_files(
+                &queue,
+                || false,
+                |_| {
+                    started.wait();
+                    Err(SshError::TransferOutcomeUnknown(
+                        "连接中断，结果待核对".into(),
+                    ))
+                },
+                |_, _| {},
+            );
+        });
+        let queue = queue.into_inner().unwrap();
+        assert_eq!(queue.completed, 0);
+        assert_eq!(queue.pending.len(), 1);
+        assert!(matches!(
+            queue.error,
+            Some(SshError::TransferOutcomeUnknown(_))
+        ));
+    }
 
     #[test]
     fn deletion_directory_opaque_mutation_errors_preserve_unknown_and_partial_count() {
@@ -7026,6 +7459,58 @@ mod tests {
         );
         invalidate_file_sessions(&state, &connection.id);
         assert_eq!(upload_cleanup_endpoint(&state, &connection, 0), None);
+    }
+
+    #[test]
+    fn window_close_cancels_all_file_operations_and_waits_for_resource_release() {
+        let state = SshState::default();
+        let mut workers = Vec::new();
+        for operation in ["upload", "download", "delete"] {
+            state
+                .tasks
+                .register("closing-window", operation, operation, 0, operation)
+                .unwrap();
+            workers.push(state.tasks.acquire(operation).unwrap());
+        }
+        state
+            .tasks
+            .register("other-window", "untouched", "other", 0, "other")
+            .unwrap();
+        let closing = state.clone();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let closing_thread = thread::spawn(move || {
+            cancel_window_file_tasks_blocking(
+                closing,
+                "closing-window".into(),
+                vec!["late-start".into()],
+            );
+            sender.send(()).unwrap();
+        });
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !state.tasks.cancelled("delete") && Instant::now() < deadline {
+            thread::yield_now();
+        }
+        let cancelled = ["upload", "download", "delete"].map(|id| state.tasks.cancelled(id));
+        for id in ["upload", "download", "delete"] {
+            state
+                .tasks
+                .finish(id, Err(json!({"code":"TransferCancelled"})));
+        }
+        let waited = receiver.recv_timeout(Duration::from_millis(20)).is_err();
+        drop(workers);
+        receiver.recv_timeout(Duration::from_secs(2)).unwrap();
+        closing_thread.join().unwrap();
+        assert!(cancelled.into_iter().all(|value| value));
+        assert!(waited, "终态发布后仍须等待文件资源释放，再允许销毁窗口");
+        assert!(!state.tasks.cancelled("untouched"));
+        assert!(state
+            .tasks
+            .register("closing-window", "late-start", "connection", 0, "host")
+            .is_err());
+        assert_eq!(
+            state.window_generations.lock().unwrap()["closing-window"],
+            1
+        );
     }
 
     #[test]

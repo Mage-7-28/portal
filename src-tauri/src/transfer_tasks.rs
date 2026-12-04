@@ -28,6 +28,9 @@ pub(crate) struct TaskSnapshot {
     pub current: u64,
     pub total: Option<u64>,
     pub progress: f64,
+    pub phase: String,
+    pub file_name: String,
+    pub scanned_entries: u64,
     pub message: String,
     pub error: Option<Value>,
     pub result: Option<Value>,
@@ -127,6 +130,9 @@ impl TransferTasks {
             current: 0,
             total: None,
             progress: 0.0,
+            phase: String::new(),
+            file_name: String::new(),
+            scanned_entries: 0,
             message: "等待执行".into(),
             error: None,
             result: None,
@@ -492,6 +498,18 @@ impl TransferTasks {
 
     /// 字节增长重置停滞计时；整个父任务的进度事件最多 10Hz。
     pub fn progress(&self, id: &str, current: u64, total: Option<u64>, file: &str) -> bool {
+        self.progress_with_phase(id, current, total, file, "transferring")
+    }
+
+    /// 扫描计数单独保存，避免状态补查把目录项目数误当成已传输字节。
+    pub fn progress_with_phase(
+        &self,
+        id: &str,
+        current: u64,
+        total: Option<u64>,
+        file: &str,
+        phase: &str,
+    ) -> bool {
         let mut inner = self.inner.lock().unwrap();
         let Some(row) = inner.records.get_mut(id) else {
             return false;
@@ -499,24 +517,40 @@ impl TransferTasks {
         if row.snapshot.terminal() {
             return false;
         }
+        let planning = matches!(phase, "scanning" | "preparing");
+        let changed_phase = row.snapshot.phase != phase;
         let changed_file = row.file != file;
-        if changed_file || current != row.snapshot.current {
+        let previous = if planning {
+            row.snapshot.scanned_entries
+        } else {
+            row.snapshot.current
+        };
+        if changed_phase || changed_file || current != previous {
             row.updated = Instant::now();
         }
         row.file = file.into();
-        row.snapshot.current = current;
-        row.snapshot.total = total;
-        row.snapshot.progress = total
+        row.snapshot.file_name = file.into();
+        row.snapshot.phase = phase.into();
+        row.snapshot.message.clear();
+        if planning {
+            row.snapshot.scanned_entries = current;
+        }
+        row.snapshot.current = if planning { 0 } else { current };
+        row.snapshot.total = if planning { None } else { total };
+        row.snapshot.progress = row
+            .snapshot
+            .total
             .filter(|v| *v > 0)
             .map(|v| (current as f64 / v as f64 * 100.0).min(99.9))
             .unwrap_or(0.0);
         if row.snapshot.status != "committing" {
-            row.snapshot.status = "running".into();
+            row.snapshot.status = if planning { "planning" } else { "running" }.into();
         }
         Self::bump_revision(row);
-        let send = row
-            .emitted
-            .is_none_or(|last| last.elapsed() >= PROGRESS_INTERVAL);
+        let send = changed_phase
+            || row
+                .emitted
+                .is_none_or(|last| last.elapsed() >= PROGRESS_INTERVAL);
         if send {
             row.emitted = Some(Instant::now());
         }
@@ -618,7 +652,7 @@ impl TransferTasks {
         for row in inner.records.values_mut() {
             let limit = match row.snapshot.status.as_str() {
                 "starting" => START_TIMEOUT,
-                "running" => STALL_TIMEOUT,
+                "planning" | "running" => STALL_TIMEOUT,
                 _ => continue,
             };
             if !row.cancel && row.updated.elapsed() >= limit {
@@ -1223,6 +1257,48 @@ mod tests {
             "TaskStalled"
         );
     }
+    #[test]
+    fn scanning_progress_is_recoverable_without_pretending_to_transfer_bytes() {
+        let tasks = TransferTasks::default();
+        register(&tasks, "scan");
+        assert!(tasks.progress_with_phase("scan", 12, None, "folder", "scanning"));
+        let snapshot =
+            serde_json::to_value(&tasks.snapshots("window", &["scan".into()])[0]).unwrap();
+        assert_eq!(snapshot["status"], "planning");
+        assert_eq!(snapshot["phase"], "scanning");
+        assert_eq!(snapshot["scannedEntries"], 12);
+        assert_eq!(snapshot["fileName"], "folder");
+        assert_eq!(snapshot["current"], 0);
+        assert!(snapshot["total"].is_null());
+        assert_eq!(snapshot["progress"], 0.0);
+        assert!(
+            tasks.progress("scan", 4, Some(10), "file"),
+            "阶段切换立即通知"
+        );
+        let snapshot =
+            serde_json::to_value(&tasks.snapshots("window", &["scan".into()])[0]).unwrap();
+        assert_eq!(snapshot["phase"], "transferring");
+        assert_eq!(snapshot["current"], 4);
+        assert_eq!(snapshot["scannedEntries"], 12);
+    }
+
+    #[test]
+    fn planning_progress_refreshes_the_stall_watchdog() {
+        let tasks = TransferTasks::default();
+        register(&tasks, "scan");
+        tasks.progress_with_phase("scan", 1, None, "folder", "scanning");
+        tasks
+            .inner
+            .lock()
+            .unwrap()
+            .records
+            .get_mut("scan")
+            .unwrap()
+            .updated = Instant::now() - Duration::from_secs(121);
+        tasks.expire_stalled();
+        assert!(tasks.cancelled("scan"));
+    }
+
     #[test]
     fn throttles_progress_even_when_files_change() {
         let tasks = TransferTasks::default();

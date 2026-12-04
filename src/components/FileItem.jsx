@@ -219,6 +219,7 @@ const FileItem = ({ entry, currentPath, connectionId, showHiddenFiles = false, s
         const fileIndex = Number(payload.fileIndex)
         const fileTotal = Number(payload.fileTotal)
         PubSubBusinessKeyEnum.SEND_MASK({
+          ...payload,
           ...progressIds,
           progress: Math.round(Number(progress) || 0),
           fileName: entry.isDirectory ? (payload.fileName || entry.name) : entry.name,

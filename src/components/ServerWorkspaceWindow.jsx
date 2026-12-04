@@ -60,6 +60,7 @@ const ServerWorkspaceWindow = ({ connectionId, connection }) => {
   const [ monitorState, setMonitorState ] = useState({ status: 'connecting', message: '' })
   const [ workspaceReady, setWorkspaceReady ] = useState(false)
   const [ bootVisible, setBootVisible ] = useState(true)
+  const [ closing, setClosing ] = useState(false)
   const [ focusMode, setFocusMode ] = useState(false)
   const [ terminalControls, setTerminalControls ] = useState(null)
   const [ sessionAttemptId, setSessionAttemptId ] = useState(0)
@@ -96,7 +97,9 @@ const ServerWorkspaceWindow = ({ connectionId, connection }) => {
   const closeWindow = useCallback(async () => {
     if (closingRef.current) return
     closingRef.current = true
+    setClosing(true)
     try {
+      await sftpManager.cancelWindowTransfers()
       await (sessionDisconnectRef.current
         ? sessionDisconnectRef.current()
         : sftpManager.disconnect(connectionId))
@@ -104,6 +107,8 @@ const ServerWorkspaceWindow = ({ connectionId, connection }) => {
       await currentWindow.current?.destroy()
     } catch (error) {
       closingRef.current = false
+      sftpManager.windowClosing = false
+      setClosing(false)
       void notification.error('关闭服务器工作窗口失败', normalizeError(error), { delivery: 'in-app' })
     }
   }, [connectionId])
@@ -114,7 +119,7 @@ const ServerWorkspaceWindow = ({ connectionId, connection }) => {
     try {
       const profile = connectionProfileRef.current
       const confirmed = await confirm(
-        `确定关闭 ${ profile?.username || '用户' }@${ profile?.host || '当前服务器' } 的工作窗口吗？\n\n将先取消正在进行的文件传输并清理临时文件，再断开连接和关闭窗口。`,
+        `确定关闭 ${ profile?.username || '用户' }@${ profile?.host || '当前服务器' } 的工作窗口吗？\n\n将先取消上传、下载和删除任务，等待临时文件清理完成后再断开连接和关闭窗口。已经完成的删除无法撤销。`,
         { title: '关闭服务器工作窗口', kind: 'warning', okLabel: '断开并关闭', cancelLabel: '保留连接' }
       )
       if (confirmed) await closeWindow()
@@ -372,9 +377,9 @@ const ServerWorkspaceWindow = ({ connectionId, connection }) => {
             ref={workspaceMainRef}
             className={`server-workspace-main${ workspaceReady ? '' : ' is-initializing' }`}
             data-shortcut-scope="workspace"
-            aria-busy={!workspaceReady && waitingForConnection}
-            aria-hidden={!workspaceReady}
-            inert={!workspaceReady}
+            aria-busy={closing || (!workspaceReady && waitingForConnection)}
+            aria-hidden={!workspaceReady || closing}
+            inert={!workspaceReady || closing}
           >
             <Splitter
               className="server-workspace-horizontal"
@@ -499,7 +504,18 @@ const ServerWorkspaceWindow = ({ connectionId, connection }) => {
               </Splitter.Panel>
             </Splitter>
           </div>
-          {(!workspaceReady || bootVisible) && (
+          {closing && (
+            <div className="server-workspace-loading server-workspace-closing" role="status" aria-live="polite">
+              <Card size="small" title="正在关闭窗口">
+                <div className="terminal-loading">
+                  <span className="terminal-loading-indicator" aria-hidden="true" />
+                  <span>正在取消文件任务并清理临时文件...</span>
+                </div>
+                <p>清理完成后将自动断开连接并关闭窗口。</p>
+              </Card>
+            </div>
+          )}
+          {!closing && (!workspaceReady || bootVisible) && (
             <div className={`server-workspace-loading${ workspaceReady ? ' is-leaving' : '' }`} aria-hidden={workspaceReady}>
               <ConnectionBootScreen
                 connection={connectionProfile}

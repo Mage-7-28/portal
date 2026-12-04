@@ -54,9 +54,13 @@ impl Prefetcher {
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let first = receiver.recv_timeout(Duration::from_millis(100)).ok()?;
                 let slot = state.tasks.try_acquire_worker(&task, "prefetch").ok()?;
-                let mut lease =
-                    TransferSessionLease::checkout_worker(&state, &connection, &task, "prefetch")
-                        .ok()?;
+                let mut lease = TransferSessionLease::checkout_optional_worker(
+                    &state,
+                    &connection,
+                    &task,
+                    "prefetch",
+                )
+                .ok()?;
                 let session = lease.session();
                 let sftp = lease.sftp().ok()?;
                 let policy = if upload {
@@ -66,6 +70,7 @@ impl Prefetcher {
                 };
                 let mut batch = PreparedBatch {
                     state: state.clone(),
+                    connection: connection.clone(),
                     task: task.clone(),
                     root,
                     upload,
@@ -207,6 +212,7 @@ impl Drop for Prefetcher {
 
 pub(super) struct PreparedBatch {
     state: SshState,
+    connection: SshConnection,
     task: String,
     root: Arc<LocalTransferRoot>,
     upload: bool,
@@ -340,17 +346,44 @@ impl PreparedBatch {
 impl Drop for PreparedBatch {
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::Release);
-        if let (Some(remote), Some((_, _, sftp, _))) = (self.remote.take(), self.resources.as_ref())
+        if let (Some(remote), Some((_, session, sftp, policy))) =
+            (self.remote.take(), self.resources.as_ref())
         {
-            // 上传的名字固定且最多 32 个；失败后停止，不能在已断开的连接上重复等待。
-            for index in 0..PREFETCH_FILES {
-                if let Err(error) = sftp.unlink(Path::new(&format!("{remote}/p{index:08x}"))) {
-                    if !is_sftp_missing_path(&error) {
-                        break;
+            let context = FileTransferContext {
+                state: &self.state,
+                connection: &self.connection,
+                sftp,
+                session,
+                transfer_id: &self.task,
+                overwrite: false,
+                worker_id: Some("prefetch"),
+                buffer: None,
+                rename_client: None,
+                expected_source: None,
+                local_cancellation: Some(&self.cancel),
+            };
+            // 取消会中断预取连接；清理仍须在工作名额释放前完成，必要时使用独立短连接。
+            cleanup_upload_artifacts(&context, |sftp| {
+                match sftp.lstat(Path::new(&remote)) {
+                    Err(error) if is_sftp_missing_path(&error) => return Ok(()),
+                    Err(error) => return Err(SshError::FileOperationFailed(error.to_string())),
+                    Ok(_) => {}
+                }
+                policy
+                    .as_ref()
+                    .unwrap()
+                    .validate_directory(sftp, Path::new(&remote))
+                    .map_err(SshError::FileOperationFailed)?;
+                for index in 0..PREFETCH_FILES {
+                    match sftp.unlink(Path::new(&format!("{remote}/p{index:08x}"))) {
+                        Ok(()) => {}
+                        Err(error) if is_sftp_missing_path(&error) => {}
+                        Err(error) => return Err(SshError::FileOperationFailed(error.to_string())),
                     }
                 }
-            }
-            let _ = sftp.rmdir(Path::new(&remote));
+                sftp.rmdir(Path::new(&remote))
+                    .map_err(|error| SshError::FileOperationFailed(error.to_string()))
+            });
         }
         self.local.take();
         if let Some((mut lease, session, sftp, _)) = self.resources.take() {

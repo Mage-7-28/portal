@@ -792,6 +792,7 @@ const FileBrowser = ({
       const fileIndex = Number(payload.fileIndex)
       const fileTotal = Number(payload.fileTotal)
       PubSubBusinessKeyEnum.SEND_MASK({
+        ...payload,
         ...progressIds,
         progress: Math.round(Number(progress) || 0),
         fileName: payload.fileName || `${ uploadQueue.length } 个项目`,

@@ -83,10 +83,14 @@ pub(super) fn gzip_for(
     Ok(bytes > 4096 && text_bytes >= bytes.saturating_sub(text_bytes))
 }
 
-struct ArchiveWriter(Option<LocalDownload>);
-impl Write for ArchiveWriter {
+struct ArchiveWriter<'a>(Option<LocalDownload>, &'a (dyn Fn(u64) + Sync));
+impl Write for ArchiveWriter<'_> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0.as_mut().unwrap().file_mut().write(bytes)
+        let count = self.0.as_mut().unwrap().file_mut().write(bytes)?;
+        if count > 0 {
+            (self.1)(count as u64);
+        }
+        Ok(count)
     }
     fn flush(&mut self) -> io::Result<()> {
         self.0.as_mut().unwrap().file_mut().flush()
@@ -95,17 +99,16 @@ impl Write for ArchiveWriter {
 
 type FileOutcome = (PlannedFile, Result<u64, SshError>);
 
+/// 调用方须先逐项 preflight；归档读取后仍逐项复核源，只有通过者才能发布。
 pub(super) fn download(
     context: &FileTransferContext<'_>,
     files: Vec<PlannedFile>,
     block: &ManifestBlock,
     gzip: bool,
+    progress: &(dyn Fn(u64) + Sync),
 ) -> Result<Vec<FileOutcome>, (Vec<PlannedFile>, SshError)> {
     let work = (|| -> Result<Vec<Result<u64, SshError>>, SshError> {
         let stage = files[0].root.private_staging()?;
-        for file in &files {
-            validate_remote(context.sftp, file)?;
-        }
         let session = context.session.lock().unwrap().clone();
         let cancel = || {
             context.state.tasks.heartbeat(context.transfer_id);
@@ -118,11 +121,14 @@ pub(super) fn download(
             gzip,
             &cancel,
             &mut |entry| {
-                Ok(ArchiveWriter(Some(
-                    stage
-                        .root()
-                        .prepare_download(Path::new(&entry.internal_id), false)?,
-                )))
+                Ok(ArchiveWriter(
+                    Some(
+                        stage
+                            .root()
+                            .prepare_download(Path::new(&entry.internal_id), false)?,
+                    ),
+                    progress,
+                ))
             },
         )
         .map_err(archive_error)?;
@@ -231,6 +237,7 @@ pub(super) fn upload(
     files: Vec<PlannedFile>,
     block: &ManifestBlock,
     gzip: bool,
+    progress: &(dyn Fn(u64) + Sync),
 ) -> Result<Vec<FileOutcome>, (Vec<PlannedFile>, SshError)> {
     let work = (|| -> Result<Vec<Result<u64, SshError>>, SshError> {
         let stage_path = format!(
@@ -276,13 +283,21 @@ pub(super) fn upload(
             .iter()
             .map(|file| (file.item_id.as_str(), file))
             .collect();
-        archive::upload_block(&session, block, &stage.path, gzip, &cancel, &|entry| {
-            by_id
-                .get(entry.internal_id.as_str())
-                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "归档内部 ID 无效"))?
-                .root
-                .open_source(&entry.relative_path)
-        })
+        archive::upload_block(
+            &session,
+            block,
+            &stage.path,
+            gzip,
+            &cancel,
+            &|entry| {
+                by_id
+                    .get(entry.internal_id.as_str())
+                    .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "归档内部 ID 无效"))?
+                    .root
+                    .open_source(&entry.relative_path)
+            },
+            progress,
+        )
         .map_err(archive_error)?;
         let mut results = Vec::with_capacity(files.len());
         for (file, before) in files.iter().zip(before) {
