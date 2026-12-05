@@ -19,9 +19,11 @@ import WindowMenuHost from './components/WindowMenuHost.jsx'
 import {
   closeServerWorkspaceWindow,
   closeServerWorkspaceWindows,
+  isWindowCloseCancelled,
   openServerWorkspaceWindow,
   updateServerWorkspaceWindow
 } from './utils/terminalWindow.js'
+import { prepareDocuments, releaseDocuments } from './utils/documentGuards.js'
 import { getServerWorkspaceParams } from './utils/serverWorkspace.js'
 
 // 终端依赖体积较大，只有用户打开终端标签或独立终端窗口时才加载。
@@ -106,11 +108,14 @@ function MainApp() {
       })
       if (!confirmed) return
 
+      if (!(await prepareDocuments())) return
       exitRequestedRef.current = true
       await closeServerWorkspaceWindows()
       await invoke('exit_application')
     } catch (error) {
       exitRequestedRef.current = false
+      releaseDocuments()
+      if (isWindowCloseCancelled(error)) return
       void notification.error('退出应用失败', normalizeError(error), { delivery: 'in-app', details: getErrorDetails(error) })
     } finally {
       exitConfirmingRef.current = false

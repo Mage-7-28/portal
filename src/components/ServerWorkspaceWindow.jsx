@@ -12,7 +12,7 @@ import { AntdThemeConfig } from '../theme/antdTheme.js'
 import { useStoreValue } from '../utils/storeUtils.js'
 import { normalizeError, StoreKeys } from '../utils/constants.js'
 import { notification } from '../utils/notificationUtils.js'
-import { formatServerWorkspaceTitle, SERVER_WORKSPACE_CLOSE_EVENT, SERVER_WORKSPACE_PROFILE_EVENT } from '../utils/serverWorkspace.js'
+import { formatServerWorkspaceTitle, SERVER_WORKSPACE_CLOSE_EVENT, SERVER_WORKSPACE_CLOSE_REPLY_EVENT, SERVER_WORKSPACE_PROFILE_EVENT } from '../utils/serverWorkspace.js'
 import { normalizeTerminalFontSize, normalizeWorkspaceLayout, shouldRevealWorkspace } from '../utils/workspacePreferences.js'
 import useKeyboardShortcuts from '../utils/useKeyboardShortcuts.js'
 import ConnectionBootScreen from './ConnectionBootScreen.jsx'
@@ -21,6 +21,7 @@ import FileBrowserPanel from './FileBrowserPanel.jsx'
 import TransferProgressProvider from './TransferProgressProvider.jsx'
 import ServerMonitorPanel from './ServerMonitorPanel.jsx'
 import sftpManager from '../utils/sftpUtils.js'
+import { prepareDocuments, releaseDocuments } from '../utils/documentGuards.js'
 
 const LazyTerminalView = lazy(() => import('./TerminalModal.jsx').then(module => ({
   default: module.TerminalView
@@ -70,6 +71,7 @@ const ServerWorkspaceWindow = ({ connectionId, connection }) => {
   const storedLayouts = useStoreValue(StoreKeys.WORKSPACE_LAYOUTS)
   const storedTerminalFontSize = useStoreValue(StoreKeys.TERMINAL_FONT_SIZE)
   const closingRef = useRef(false)
+  const preparedCloseRef = useRef(null)
   const closeConfirmingRef = useRef(false)
   const currentWindow = useRef(null)
   const sessionDisconnectRef = useRef(null)
@@ -95,7 +97,8 @@ const ServerWorkspaceWindow = ({ connectionId, connection }) => {
   terminalRetryRequestRef.current = terminalRetryRequestId
 
   const closeWindow = useCallback(async () => {
-    if (closingRef.current) return
+    if (closingRef.current) return false
+    if (!(await prepareDocuments())) return false
     closingRef.current = true
     setClosing(true)
     try {
@@ -105,11 +108,14 @@ const ServerWorkspaceWindow = ({ connectionId, connection }) => {
         : sftpManager.disconnect(connectionId))
       await terminalCloseRef.current?.()
       await currentWindow.current?.destroy()
+      return true
     } catch (error) {
       closingRef.current = false
       sftpManager.windowClosing = false
       setClosing(false)
+      releaseDocuments()
       void notification.error('关闭服务器工作窗口失败', normalizeError(error), { delivery: 'in-app' })
+      return false
     }
   }, [connectionId])
 
@@ -157,7 +163,39 @@ const ServerWorkspaceWindow = ({ connectionId, connection }) => {
   useEffect(() => {
     let disposed = false
     let unlisten
-    void currentWindow.current.listen(SERVER_WORKSPACE_CLOSE_EVENT, () => void closeWindow())
+    void currentWindow.current.listen(SERVER_WORKSPACE_CLOSE_EVENT, async event => {
+      const request = event.payload
+      if (!request?.requestId || !request.replyTo) return
+      const reply = (status, message) => currentWindow.current.emitTo(request.replyTo, SERVER_WORKSPACE_CLOSE_REPLY_EVENT, {
+        requestId: request.requestId, owner: currentWindow.current.label, status, message
+      })
+      if (request.phase === 'abort') {
+        if (preparedCloseRef.current === request.requestId) {
+          preparedCloseRef.current = null
+          releaseDocuments()
+        }
+        return
+      }
+      if (request.phase === 'commit') {
+        if (preparedCloseRef.current !== request.requestId) { await reply('failed', '关闭准备已失效'); return }
+        if (!(await closeWindow())) await reply('failed', '窗口清理失败，已保留窗口')
+        return
+      }
+      if (request.phase !== 'prepare') return
+      if (preparedCloseRef.current && preparedCloseRef.current !== request.requestId) { await reply('cancelled'); return }
+      preparedCloseRef.current = request.requestId
+      await reply('received')
+      try {
+        const accepted = await prepareDocuments()
+        if (preparedCloseRef.current !== request.requestId) { releaseDocuments(); return }
+        if (!accepted) preparedCloseRef.current = null
+        await reply(accepted ? 'ready' : 'cancelled')
+      } catch (error) {
+        preparedCloseRef.current = null
+        releaseDocuments()
+        await reply('failed', normalizeError(error))
+      }
+    })
       .then(dispose => {
         if (disposed) dispose()
         else unlisten = dispose

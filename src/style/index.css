@@ -2132,3 +2132,17 @@ html,
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.remote-code-editor {
+  height: min(62vh, 680px);
+  min-height: 220px;
+  overflow: hidden;
+  border: 1px solid var(--border-color, #343b48);
+  border-radius: 6px;
+}
+.remote-code-editor .cm-editor { height: 100%; font-size: 13px; }
+.remote-code-editor .cm-scroller { overflow: auto; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.remote-editor-modal .ant-modal-body { display: flex; flex-direction: column; gap: 8px; }
+.remote-editor-conflict > div { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.remote-editor-conflict pre { max-height: 160px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.remote-editor-reopen { position: fixed; right: 16px; bottom: 16px; z-index: 900; }

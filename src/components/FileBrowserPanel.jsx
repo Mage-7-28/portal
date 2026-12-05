@@ -5,13 +5,15 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { confirm } from '@tauri-apps/plugin-dialog'
 import { invoke } from '@tauri-apps/api/core'
-import { Button, Modal, Progress, Spin } from 'antd'
+import { Alert, Button, Modal, Progress, Spin } from 'antd'
 import { store, useStoreValue } from '../utils/storeUtils.js'
 import sftpManager from '../utils/sftpUtils.js'
 import { formatFileSize, getErrorCode, getErrorDetails, getReadableConnectionError, isCredentialError, PubSubBusinessKeyEnum, SftpConnectionStatus, StoreKeys, normalizeError } from '../utils/constants.js'
 import { joinLocalPath, resolveDownloadPath } from '../utils/downloadUtils.js'
 import { formatJsonPreviewAsync, getPreviewDescriptor, highlightCode, MAX_PREVIEW_BYTES } from '../utils/previewUtils.js'
 import FileBrowser from './FileBrowser.jsx'
+import useRemoteTextEditor from '../utils/useRemoteTextEditor.jsx'
+import { closeServerWorkspaceWindow } from '../utils/terminalWindow.js'
 import ConnectionList from './ConnectionList.jsx'
 import AddConnectionModal from './AddConnectionModal.jsx'
 import PasswordPromptModal from './PasswordPromptModal.jsx'
@@ -182,6 +184,7 @@ function FileBrowserPanel({
 }) {
   // 只把以点开头视为隐藏项目。这是各类 SSH/SFTP 服务端可稳定提供的共同语义。
   const includeHiddenFiles = showHiddenFiles === true
+  const editor = useRemoteTextEditor()
   // 订阅连接配置的共享 Store，使连接首页和多个文件标签始终使用同一份最新密文。
   const storedConnections = useStoreValue(StoreKeys.SSH_CONNECTIONS)
   const storedConnectionsRevision = useStoreValue(StoreKeys.SSH_CONNECTIONS_REVISION)
@@ -516,6 +519,13 @@ function FileBrowserPanel({
    * @returns {Promise<ConnectionProfile[]>} 本次操作提交后的完整配置快照。
    */
   const mutateConnectionProfiles = async (command, args) => {
+    if (command === 'delete_connection_profile') {
+      await closeServerWorkspaceWindow(args.id)
+    } else if (command === 'save_connection_profile') {
+      const previous = connectionsRef.current.find(item => item.id === args.profile.id)
+      if (previous && (!sameProfileIdentity(previous, args.profile)
+        || previous.encryptedPassword !== args.profile.encryptedPassword)) await closeServerWorkspaceWindow(args.profile.id)
+    }
     await connectionsReadyRef.current
     const snapshot = await invoke(command, args)
     applyConnectionSnapshot(snapshot)
@@ -852,6 +862,8 @@ function FileBrowserPanel({
    */
   const handleConnect = async (connection) => {
     if (connectingId || connectingIdRef.current) return
+    if (!(await editor.prepare())) return
+    editor.release()
     updateSessionState({ status: 'connecting', phase: 'credentials', message: '正在读取连接配置...' })
     try {
       await connectionsReadyRef.current
@@ -978,6 +990,10 @@ function FileBrowserPanel({
         return
       }
     }
+    if (!(await editor.prepare())) {
+      if (skipConfirm) throw new Error('已取消断开，编辑内容已保留')
+      return
+    }
     const connectionId = currentConnectionId
     // 用户主动断开时忽略正在传输中的连接事件；只有意外断开才显示重连提示。
     activeConnectionIdRef.current = null
@@ -985,6 +1001,7 @@ function FileBrowserPanel({
       if (connectionId) await sftpManager.disconnect(connectionId)
     } catch (error) {
       activeConnectionIdRef.current = connectionId
+      editor.release()
       if (skipConfirm) throw error
       void notification.error('断开连接失败', normalizeError(error), { delivery: 'in-app', details: getErrorDetails(error) })
       return
@@ -992,6 +1009,7 @@ function FileBrowserPanel({
     ownedConnectionIdRef.current = null
     resetRemoteView()
     setConnectionFailure('')
+    editor.release()
   }
 
   sessionDisconnectHandlerRef.current = async () => {
@@ -999,6 +1017,7 @@ function FileBrowserPanel({
       await handleDisconnect({ skipConfirm: true })
       return
     }
+    if (!(await editor.prepare())) throw new Error('已取消断开，编辑内容已保留')
     const connectionId = ownedConnectionIdRef.current
     activeConnectionIdRef.current = null
     if (connectionId) await sftpManager.disconnect(connectionId)
@@ -1184,17 +1203,25 @@ function FileBrowserPanel({
    * @returns {Promise<void>} 目录加载、文件读取或预览状态更新完成后的 Promise。
    */
   const handleItemClick = async (entry) => {
+    if (!(await editor.prepare())) return
+    editor.release()
     if (entry.isDirectory) {
       await loadRemoteDirectory(joinRemotePath(currentPath, entry.name))
       return
     }
     const descriptor = getPreviewDescriptor(entry.name)
-    if (descriptor.kind === 'unsupported') {
-      void notification.error(`暂不支持预览“${ entry.name }”，请下载后使用本地应用打开`)
-      return
-    }
     if (Number(entry.size) > MAX_PREVIEW_BYTES) {
       void notification.error(`文件超过 ${ formatFileSize(MAX_PREVIEW_BYTES) } 的预览限制，请下载后打开`)
+      return
+    }
+    if (descriptor.kind === 'unsupported') {
+      closePreview()
+      setPreview({
+        kind: 'unsupported',
+        name: entry.name,
+        content: '此文件类型不支持预览。若文件是 UTF-8 文本，可检查后编辑；其他格式请下载后打开。',
+        editorTarget: { id: currentConnectionId, path: joinRemotePath(currentPath, entry.name) }
+      })
       return
     }
     const currentPreviewRequest = ++previewRequestId.current
@@ -1237,6 +1264,12 @@ function FileBrowserPanel({
           mime: descriptor.mime
         })
       } else {
+        let readOnlyReason = ''
+        try {
+          const strictText = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+          if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/u.test(strictText)) readOnlyReason = '包含二进制控制字符'
+          if (/\r(?!\n)/u.test(strictText)) readOnlyReason = '含当前不支持编辑的单独 CR 换行'
+        } catch { readOnlyReason = '不是严格 UTF-8 文本' }
         const content = new TextDecoder('utf-8', { fatal: false }).decode(bytes)
         setPreviewStage('processing')
         const previewOptions = { signal: previewController.signal }
@@ -1254,6 +1287,8 @@ function FileBrowserPanel({
           plainContent: highlighted?.content,
           highlighted: highlighted?.highlighted,
           language: descriptor.language,
+          readOnlyReason,
+          editorTarget: readOnlyReason ? null : { id: currentConnectionId, path: joinRemotePath(currentPath, entry.name) },
           formattedJson: jsonPreview?.formatted || false
         })
       }
@@ -1780,6 +1815,7 @@ function FileBrowserPanel({
   if (currentConnectionId && currentConnection) {
     return (
       <>
+        {editor.view}
         <FileBrowser
           currentPath={currentPath}
           pathInput={pathInput}
@@ -1814,10 +1850,15 @@ function FileBrowserPanel({
           title={`预览：${ preview?.name || previewTargetName || '' }`}
           open={Boolean(preview) || previewLoading}
           onCancel={closePreview}
-          footer={null}
+          footer={preview?.editorTarget ? <Button type="primary" loading={editor.opening} onClick={async () => {
+            const target = preview.editorTarget
+            closePreview()
+            await editor.open(target)
+          }}>{preview.kind === 'unsupported' ? '检查并编辑 UTF-8 文本' : '编辑原始文本'}</Button> : null}
           width="min(900px, calc(100vw - 32px))"
           destroyOnHidden
         >
+          {preview?.readOnlyReason && <Alert type="info" title={`只读：${ preview.readOnlyReason }，请下载后使用本地应用打开。`} />}
           {renderPreviewContent()}
         </Modal>
         <PasswordPromptModal
@@ -1837,6 +1878,7 @@ function FileBrowserPanel({
     const isConnecting = Boolean(connectingId)
     return (
       <>
+        {editor.view}
         <div className="session-connection-state" role="status" aria-live="polite">
           <AppIcon name="server" />
           {isConnecting ? (
@@ -1872,6 +1914,7 @@ function FileBrowserPanel({
 
   return (
     <>
+      {editor.view}
       <ConnectionList
         connections={connections}
         handleConnect={handleConnect}

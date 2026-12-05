@@ -32,6 +32,7 @@ ssh2 = { version = "0.9", features = ["vendored-openssl"] }
 thiserror = "1"
 aes-gcm = "0.10"
 base64 = "0.22"
+sha2 = "0.10"
 rand = "0.8"
 cap-std = "4.0.3"
 cap-fs-ext = "4.0.3"

@@ -27,8 +27,11 @@ use rand::RngCore;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use tauri::{Emitter, Manager};
+
+static EXIT_PREPARED: AtomicBool = AtomicBool::new(false);
 
 const CREDENTIAL_KEY_BYTES: usize = 32;
 const CREDENTIAL_NONCE_BYTES: usize = 12;
@@ -46,10 +49,19 @@ static CREDENTIAL_KEY_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 ///
 /// # Returns
 ///
-/// 此命令不返回结果；退出请求会交给 Tauri 事件循环处理。
+/// 工作窗口完成未保存确认和任务清理后，退出请求交给 Tauri 事件循环处理。
 #[tauri::command]
-fn exit_application(app: tauri::AppHandle) {
+fn exit_application(app: tauri::AppHandle) -> Result<(), String> {
+    if app
+        .webview_windows()
+        .keys()
+        .any(|label| label.starts_with("PortalWorkspace-"))
+    {
+        return Err("请先完成工作窗口的未保存确认和关闭清理".into());
+    }
+    EXIT_PREPARED.store(true, Ordering::Release);
     app.exit(0);
+    Ok(())
 }
 
 /// 同步原生菜单中“显示隐藏文件”的勾选状态。
@@ -351,6 +363,11 @@ pub fn run() {
             ssh::get_sftp_directory_size,
             ssh::cancel_sftp_directory_size,
             ssh::remove_ssh_connection,
+            ssh::remote_text::open_remote_text,
+            ssh::remote_text::save_remote_text,
+            ssh::remote_text::get_remote_text_state,
+            ssh::remote_text::reload_remote_text,
+            ssh::remote_text::reconcile_remote_text,
             ssh::get_sftp_file_content,
             ssh::cancel_sftp_preview,
             ssh::sftp_mkdir,
@@ -489,6 +506,14 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
+            if let tauri::RunEvent::ExitRequested { ref api, .. } = event {
+                // 系统退出也先进入前端确认流程，避免未保存的编辑内容被丢弃。
+                if !EXIT_PREPARED.load(Ordering::Acquire) {
+                    api.prevent_exit();
+                    let _ = app.emit("menu-request-exit", ());
+                    return;
+                }
+            }
             if matches!(event, tauri::RunEvent::Exit) {
                 ssh::shutdown_background_tasks(&app.state::<ssh::SshState>());
             }

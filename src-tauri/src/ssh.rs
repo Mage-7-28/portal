@@ -27,6 +27,8 @@ use serde::Serialize;
 use serde_json::json;
 use ssh2::{Channel, ErrorCode, ExtendedData, HashType, RenameFlags, Session, Sftp};
 use tauri::{AppHandle, Emitter, State, WebviewWindow};
+#[path = "remote_text.rs"]
+pub(crate) mod remote_text;
 #[path = "transfer_pool.rs"]
 mod transfer_pool;
 #[path = "transfer_prefetch.rs"]
@@ -282,6 +284,7 @@ pub struct SshState {
     directory_requests: Arc<crate::directory_requests::DirectoryRequests>,
     /// 预览使用独立连接、取消登记及全局并发限制，不影响文件浏览会话。
     preview_registry: Arc<PreviewRegistry>,
+    text_documents: Arc<remote_text::Registry>,
     terminal_openings: TerminalOpeningMap,
     terminal_requests: Arc<crate::directory_requests::DirectoryRequests>,
     window_generations: Arc<Mutex<HashMap<String, u64>>>,
@@ -6263,6 +6266,7 @@ pub fn retry_transfer(
 enum FileTaskOperation {
     Batch(transfer_service::TransferRequest),
     Delete(String),
+    Save(remote_text::SaveRequest),
 }
 fn connection_generation(state: &SshState, id: &str) -> u64 {
     state
@@ -6333,6 +6337,7 @@ fn launch_file_task(
     let windows = state.window_generations.lock().unwrap();
     if state.runtime_stop.load(Ordering::Acquire)
         || windows.get(owner).copied().unwrap_or(0) != window_generation
+        || matches!(&operation, FileTaskOperation::Save(request) if request.window_generation() != window_generation)
     {
         return Err(SshError::TransferRejected(
             "窗口已关闭，未启动文件任务".into(),
@@ -6384,6 +6389,13 @@ fn launch_file_task(
                 worker_state.tasks.running(&thread_id);
                 let result = match operation {
                     FileTaskOperation::Batch(_) => unreachable!("批量任务已交由协调器处理"),
+                    FileTaskOperation::Save(request) => remote_text::run(
+                        &worker_state,
+                        &connection,
+                        &mut lease,
+                        &thread_id,
+                        &request,
+                    ),
                     FileTaskOperation::Delete(remote) => {
                         run_delete(&worker_state, &connection, &mut lease, &remote, &thread_id)
                             .map(|_| "删除成功".into())
@@ -6396,9 +6408,14 @@ fn launch_file_task(
             },
         ))
         .unwrap_or_else(|_| Err(SshError::FileOperationFailed("文件任务异常退出".into())));
+        if kind == "save" {
+            remote_text::finish(&worker_state, &event_owner);
+        }
         let result = result.map_err(|error| {
             let message = error.to_string();
-            let mut error = if worker_state.tasks.cancelled(&thread_id) {
+            let mut error = if worker_state.tasks.cancelled(&thread_id)
+                && !(kind == "save" && matches!(error, SshError::CommitOutcomeUnknown(_)))
+            {
                 serde_json::to_value(SshError::TransferCancelled).unwrap()
             } else {
                 serde_json::to_value(error).unwrap()
@@ -6483,6 +6500,7 @@ fn invalidate_file_sessions(state: &SshState, id: &str) -> bool {
     state.directory_requests.cancel_matching(None, Some(id));
     drop(generations);
     cancel_sftp_previews_for_connection(state, id);
+    state.text_documents.forget_connection(id);
     was_connected
 }
 /// 跳过正在操作的会话，保活不能阻塞其他通道和传输取消看门狗。
@@ -6576,6 +6594,7 @@ pub fn cleanup_window(state: &SshState, owner: &str) {
         .entry(owner.into())
         .or_default() += 1;
     cancel_sftp_previews_for_window(state, owner);
+    state.text_documents.forget_window(owner);
     state.terminal_requests.cancel_matching(Some(owner), None);
     state
         .terminal_openings

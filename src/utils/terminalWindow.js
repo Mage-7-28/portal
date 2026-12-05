@@ -3,8 +3,10 @@
  *
  * 窗口标签、连接展示信息和关闭清理逻辑由本模块统一维护。
  */
+import { getCurrentWindow } from '@tauri-apps/api/window'
+import { listen } from '@tauri-apps/api/event'
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow'
-import { formatServerWorkspaceTitle, getServerWorkspaceWindowLabel, SERVER_WORKSPACE_CLOSE_EVENT, SERVER_WORKSPACE_PROFILE_EVENT, SERVER_WORKSPACE_WINDOW_PREFIX } from './serverWorkspace.js'
+import { formatServerWorkspaceTitle, getServerWorkspaceWindowLabel, SERVER_WORKSPACE_CLOSE_EVENT, SERVER_WORKSPACE_CLOSE_REPLY_EVENT, SERVER_WORKSPACE_PROFILE_EVENT, SERVER_WORKSPACE_WINDOW_PREFIX } from './serverWorkspace.js'
 
 export const TERMINAL_WINDOW_PREFIX = 'PortalTerminal-'
 const LEGACY_TERMINAL_WINDOW_LABEL = 'PortalTerminal'
@@ -26,37 +28,62 @@ const focusServerWorkspaceWindow = async targetWindow => {
   return targetWindow
 }
 
-/**
- * 请求子窗口执行自己的连接清理，并等待原生窗口销毁事件。
- *
- * @param {Object} targetWindow - 要关闭的服务器或终端窗口。
- * @returns {Promise<void>} 窗口完成关闭后的 Promise。
- */
-const closeOwnedWindowGracefully = async (targetWindow) => {
-  const isWorkspace = targetWindow.label.startsWith(SERVER_WORKSPACE_WINDOW_PREFIX)
-  let resolveDestroyed
-  let unlistenDestroyed
-  let timeoutId
+/** 判断关闭是否由用户取消；取消不属于传输清理失败。 */
+export const isWindowCloseCancelled = error => error?.code === 'WindowCloseCancelled'
+const cancelledClose = () => Object.assign(new Error('已取消关闭，编辑内容与连接已保留'), { code: 'WindowCloseCancelled' })
 
+const prepareOwnedWindow = async targetWindow => {
+  if (!targetWindow.label.startsWith(SERVER_WORKSPACE_WINDOW_PREFIX)) return null
+  const requestId = crypto.randomUUID()
+  const replyTo = getCurrentWindow().label
+  let timer
+  let unlisten
+  let unlistenDestroyed
+  let resolveReply
+  let rejectReply
+  const reply = new Promise((resolve, reject) => { resolveReply = resolve; rejectReply = reject })
   try {
-    const destroyed = new Promise(resolve => {
-      resolveDestroyed = resolve
+    unlistenDestroyed = await targetWindow.once('tauri://destroyed', () => resolveReply())
+    unlisten = await listen(SERVER_WORKSPACE_CLOSE_REPLY_EVENT, event => {
+      if (event.payload?.requestId !== requestId || event.payload?.owner !== targetWindow.label) return
+      // 已收到明确准备回执后，用户可以不限时地决定；取消不是清理超时。
+      window.clearTimeout(timer)
+      const status = event.payload.status
+      if (status === 'ready') resolveReply()
+      else if (status === 'cancelled') rejectReply(cancelledClose())
+      else if (status === 'failed') rejectReply(new Error(event.payload.message || '窗口准备关闭失败'))
     })
-    unlistenDestroyed = await targetWindow.once('tauri://destroyed', () => resolveDestroyed(true))
-    const timeout = new Promise(resolve => {
-      timeoutId = window.setTimeout(() => resolve(false), 12_000)
-    })
-    if (isWorkspace) {
-      await targetWindow.emitTo(targetWindow.label, SERVER_WORKSPACE_CLOSE_EVENT)
-    } else {
-      await targetWindow.close()
-    }
-    const didDestroy = await Promise.race([ destroyed, timeout ])
-    // 清理尚未结束时保留窗口，让退出调用方可以报告失败并重试。
-    if (!didDestroy) throw new Error('工作窗口尚未完成传输清理，请稍后重试')
+    timer = window.setTimeout(() => rejectReply(new Error('工作窗口未响应关闭准备请求')), 12_000)
+    await targetWindow.emitTo(targetWindow.label, SERVER_WORKSPACE_CLOSE_EVENT, { requestId, replyTo, phase: 'prepare' })
+    await reply
+    return { targetWindow, requestId, replyTo }
+  } catch (error) {
+    await targetWindow.emitTo(targetWindow.label, SERVER_WORKSPACE_CLOSE_EVENT, { requestId, replyTo, phase: 'abort' }).catch(() => undefined)
+    throw error
   } finally {
-    if (timeoutId !== undefined) window.clearTimeout(timeoutId)
+    window.clearTimeout(timer)
+    unlisten?.()
     unlistenDestroyed?.()
+  }
+}
+const releasePreparedWindow = prepared => prepared?.targetWindow.emitTo(prepared.targetWindow.label, SERVER_WORKSPACE_CLOSE_EVENT, { requestId: prepared.requestId, replyTo: prepared.replyTo, phase: 'abort' }).catch(() => undefined)
+
+const closeOwnedWindowGracefully = async (targetWindow, prepared) => {
+  if (!(await WebviewWindow.getByLabel(targetWindow.label))) return
+  let unlisten
+  let timer
+  try {
+    let resolveDestroyed
+    const destroyed = new Promise(resolve => { resolveDestroyed = resolve })
+    unlisten = await targetWindow.once('tauri://destroyed', () => resolveDestroyed(true))
+    const timeout = new Promise(resolve => { timer = window.setTimeout(() => resolve(false), 60_000) })
+    if (prepared) {
+      await targetWindow.emitTo(targetWindow.label, SERVER_WORKSPACE_CLOSE_EVENT, { requestId: prepared.requestId, replyTo: prepared.replyTo, phase: 'commit' })
+    } else await targetWindow.close()
+    if (!(await Promise.race([ destroyed, timeout ]))) throw new Error('工作窗口尚未完成传输清理，请稍后重试')
+  } finally {
+    window.clearTimeout(timer)
+    unlisten?.()
   }
 }
 
@@ -249,7 +276,8 @@ export const closeServerWorkspaceWindow = async (connectionId) => {
   const label = getServerWorkspaceWindowLabel(connectionId)
   const workspaceWindow = await WebviewWindow.getByLabel(label)
   if (!workspaceWindow) return false
-  await closeOwnedWindowGracefully(workspaceWindow)
+  const prepared = await prepareOwnedWindow(workspaceWindow)
+  try { await closeOwnedWindowGracefully(workspaceWindow, prepared) } catch (error) { await releasePreparedWindow(prepared); throw error }
   return true
 }
 
@@ -266,6 +294,13 @@ export const closeServerWorkspaceWindows = async () => {
   const windows = await WebviewWindow.getAll()
   const ownedWindows = windows.filter(window => isTerminalWindowLabel(window.label)
     || window.label.startsWith(SERVER_WORKSPACE_WINDOW_PREFIX))
-  await Promise.all(ownedWindows.map(closeOwnedWindowGracefully))
+  const prepared = []
+  try {
+    for (const targetWindow of ownedWindows) prepared.push(await prepareOwnedWindow(targetWindow))
+    for (let index = 0; index < ownedWindows.length; index += 1) await closeOwnedWindowGracefully(ownedWindows[index], prepared[index])
+  } catch (error) {
+    for (const ready of prepared) await releasePreparedWindow(ready)
+    throw error
+  }
   return ownedWindows.length > 0
 }
