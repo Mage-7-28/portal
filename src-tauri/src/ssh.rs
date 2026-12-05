@@ -20,7 +20,7 @@ use crate::scan_budget::ScanBudget;
 use crate::terminal_flow::{InputSequence, OutputFlow, PendingResize};
 use crate::transfer_tasks::{TaskSnapshot, TransferTasks};
 use crate::transfer_validation::{
-    validate_transfer, validate_upload_target, SourceStamp, UploadTargetStamp,
+    validate_download, validate_transfer, validate_upload_target, SourceStamp, UploadTargetStamp,
 };
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use serde::Serialize;
@@ -6052,7 +6052,7 @@ fn remote_source_stamp(stat: &ssh2::FileStat) -> Result<SourceStamp, SshError> {
         .transpose()?;
     Ok(SourceStamp::new(stat.size, modified))
 }
-/// 验证长度、元数据和远端关闭后才提交本地文件；私有暂存在最终发布时同步。
+/// 只下载规划时确定的长度，允许日志继续追加；校验和远端关闭成功后才提交本地文件。
 fn download_file_to_local<F>(
     context: &FileTransferContext<'_>,
     remote_path: &str,
@@ -6077,10 +6077,15 @@ where
             .stat()
             .map_err(|error| SshError::FileOperationFailed(error.to_string()))?,
     )?;
+    let total = context
+        .expected_source
+        .and_then(|stamp| stamp.size)
+        .or(before.size);
     if let Some(expected) = context.expected_source {
-        validate_transfer(expected, &before, before.size.unwrap_or(0))
+        validate_download(expected, &before, total.unwrap_or(0))
             .map_err(|error| SshError::SourceChanged(error.to_string()))?;
     }
+    let before = SourceStamp::new(total, before.modified);
     let mut owned_buffer = Vec::new();
     let mut shared_buffer = context.buffer.map(|buffer| buffer.lock().unwrap());
     let buffer = if let Some(buffer) = shared_buffer.as_mut() {
@@ -6092,20 +6097,16 @@ where
     let mut current = 0u64;
     report_progress(0, before.size);
     {
+        // 不追读新增内容，也不额外读一次 EOF，避免持续写入的日志导致失败或无法结束。
+        let mut reader = (&mut remote_file).take(total.unwrap_or(u64::MAX));
         let mut writer = BufWriter::new(target.file_mut());
         loop {
             if context.cancelled() {
                 return Err(SshError::TransferCancelled);
             }
-            let count = remote_file.read(buffer)?;
+            let count = reader.read(buffer)?;
             if count == 0 {
                 break;
-            }
-            if before
-                .size
-                .is_some_and(|size| current.saturating_add(count as u64) > size)
-            {
-                return Err(SshError::SourceChanged("源文件长度增加".into()));
             }
             writer.write_all(&buffer[..count])?;
             current = current.saturating_add(count as u64);
@@ -6118,7 +6119,7 @@ where
             .stat()
             .map_err(|error| SshError::FileOperationFailed(error.to_string()))?,
     )?;
-    validate_transfer(&before, &after, current)
+    validate_download(&before, &after, current)
         .map_err(|error| SshError::SourceChanged(error.to_string()))?;
     remote_file
         .close()

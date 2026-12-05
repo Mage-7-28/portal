@@ -130,6 +130,37 @@ pub(crate) fn validate_transfer(
     Ok(())
 }
 
+/// 下载固定长度的前缀，允许源继续增长；上传仍使用严格校验。
+///
+/// 增长时仍要求原长度完整下载、元数据未丢失且时间未倒退；没有增长则严格比较。
+/// SFTP 元数据无法证明增长前的内容未被覆盖，强一致副本需要服务端快照。
+pub(crate) fn validate_download(
+    before: &SourceStamp,
+    after: &SourceStamp,
+    actual_bytes: u64,
+) -> Result<(), TransferValidationError> {
+    if let (Some(initial), Some(current)) = (before.size, after.size) {
+        if current > initial {
+            if let Some(modified) = before.modified {
+                let current_modified = after
+                    .modified
+                    .ok_or(TransferValidationError::MetadataUnavailable { field: "modified" })?;
+                if current_modified < modified {
+                    return Err(TransferValidationError::SourceChanged { field: "modified" });
+                }
+            }
+            if actual_bytes != initial {
+                return Err(TransferValidationError::LengthMismatch {
+                    expected: initial,
+                    actual: actual_bytes,
+                });
+            }
+            return Ok(());
+        }
+    }
+    validate_transfer(before, after, actual_bytes)
+}
+
 fn validate_field<T: PartialEq>(
     before: &Option<T>,
     after: &Option<T>,

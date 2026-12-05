@@ -319,7 +319,7 @@ impl PreparedBatch {
                     if !stat.is_file() {
                         return Err(SshError::SourceChanged("预取源不再是普通文件".into()));
                     }
-                    validate_transfer(&spec.stamp, &remote_source_stamp(&stat)?, bytes)
+                    validate_download(&spec.stamp, &remote_source_stamp(&stat)?, bytes)
                         .map_err(|error| SshError::SourceChanged(error.to_string()))?;
                     self.state
                         .tasks
